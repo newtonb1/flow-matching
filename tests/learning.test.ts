@@ -39,6 +39,11 @@ describe.each(['euler', 'ddpm', 'ddim'] as const)('%s', method => {
     expect(on[0]).toBeGreaterThan(0.25);
     expect(on[1]).toBeGreaterThan(0.25);
   });
+  test('stays on the class under guidance, but covers less of it', () => {
+    const plain = score(method, { mix: 1 }), pushed = score(method, { mix: 1, guidance: 3 });
+    expect(pushed.on[1]).toBeGreaterThan(0.95);
+    expect(pushed.match[1]!).toBeLessThan(plain.match[1]! - 0.08);
+  });
   test('is distorted by heavy guidance', () => {
     expect(score(method, { guidance: 5 }).match[0]!).toBeLessThan(score(method).match[0]! - 0.03);
   });

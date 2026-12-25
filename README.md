@@ -9,7 +9,8 @@ It is laid out as a short tour, one idea per screen:
 3. **Train** both at once and see which one learns to draw sooner.
 4. **Generate**: watch the dots head almost straight for the drawing, or stagger there.
 5. **Speed**: cut the number of steps and see which model can still draw.
-6. **Explore**: every control, including guidance.
+6. **Guide**: tell the models nothing, then which class to draw, then push harder than that, and see what conditioning and guidance each do.
+7. **Explore**: every control.
 
 Move with the buttons or the arrow keys. Everything runs in the browser. There is no server and nothing to download at run time.
 

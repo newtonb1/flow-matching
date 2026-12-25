@@ -4,7 +4,7 @@
 // "noise is added" or "the addition of noise", but keep a noun where it names something the reader
 // has already seen. No term appears before the thing it names, except from statistics: the readers know
 // it, so call Gaussian noise Gaussian noise.
-import { isStale, state, type Chapter } from './state';
+import { beat, isStale, state, twoClasses, type Chapter } from './state';
 import { percent, type Pane } from './ui/pane';
 
 export const CHAPTERS: { id: Chapter; name: string }[] = [
@@ -13,18 +13,26 @@ export const CHAPTERS: { id: Chapter; name: string }[] = [
   { id: 'train', name: 'Train' },
   { id: 'generate', name: 'Generate' },
   { id: 'speed', name: 'Speed' },
+  { id: 'guide', name: 'Guide' },
   { id: 'explore', name: 'Explore' },
 ];
 
-export const NEXT: Record<Chapter, string> = {
+const NEXT: Record<Chapter, string> = {
   draw: 'Next: teach them',
   teach: 'Next: train them',
   train: 'Next: watch them draw',
   generate: 'Next: make them hurry',
-  speed: 'Next: try it yourself',
+  speed: 'Next: tell them what to draw',
+  guide: 'Next: try it yourself',
   explore: '',
 };
 
+/** The Guide chapter takes three steps, so its button first moves through those. */
+export const next = () => state.chapter !== 'guide' || !twoClasses() || beat() === 'pushed' ? NEXT[state.chapter]
+  : beat() === 'nothing' ? `Next: ask for ${asked()}` : 'Next: push harder';
+
+const asked = () => 'AB'[Math.round(state.mix)];
+const inked = (name: string) => `<span class="dot ${name.toLowerCase()}"></span><b>${name}</b>`;
 const about = (step: number) => (Math.max(1, Math.round(step / 50)) * 50).toLocaleString();
 const times = (ratio: number) => `${ratio < 4 ? +ratio.toFixed(1) : Math.round(ratio)}×`;
 const finished = () => state.phase === 'done' && !isStale();
@@ -56,6 +64,25 @@ export function story(): { headline: string; lead: string } {
       lead: steps === 50 ? 'Every step costs computing time. Cut the 50 steps to 10, 6 or 4 and see who can still draw.'
         : `Every step costs computing time. With ${steps} steps instead of 50, a model finishes about ${times(50 / steps)} faster.`,
     };
+    case 'guide':
+      if (!twoClasses()) return {
+        headline: 'Guidance needs two classes to choose between',
+        lead: 'Your drawing has only one. Go back to Draw, paint in both colours or pick an example, then train again.',
+      };
+      switch (beat()) {
+        case 'nothing': return {
+          headline: 'What do they draw when nobody asks for anything?',
+          lead: 'Your drawing has two classes, A and B. We haven’t told the models which one to draw, so they draw both.',
+        };
+        case 'told': return {
+          headline: `Now we tell them to draw ${asked()}`,
+          lead: 'This is called conditioning. Same model, same starting dots, but knowing the class changes where it sends each one.',
+        };
+        case 'pushed': return {
+          headline: 'Guidance pushes past the model’s own answer',
+          lead: `It asks the model twice, told nothing and told ${asked()}, and stretches the difference ${+state.guidance.toFixed(1)}×. Image generators do this with prompts.`,
+        };
+      }
     case 'explore': return {
       headline: 'Try it yourself',
       lead: 'Change the drawing or any setting and see what happens. Turn up the guidance to make a model stick harder to the colour you ask for.',
@@ -87,6 +114,19 @@ export function caption(pane: Pane): string {
       if (pane.match >= 0.5) return `${name} starts to blur the shape: <b>${match} match</b>.`;
       return `${name} loses the shape: <b>${match} match</b>. ${flow ? 'Even it needs a few steps.' : 'It runs out of steps while its dots are still noisy.'}`;
     }
+    case 'guide': {
+      if (!pane.scored || !twoClasses()) return '';
+      const { on, guidance, mix } = pane.scored, own = percent(on[mix]);
+      switch (beat(guidance)) {
+        case 'nothing': return `Told nothing, it puts <b>${percent(on[0])}</b> of its dots on ${inked('A')} and <b>${percent(on[1])}</b> on ${inked('B')}.`;
+        case 'told': return guidance === 1 ? `Told to draw ${inked('AB'[mix])}, it puts <b>${own}</b> of its dots there.`
+          : `Pushed only part of the way, it puts <b>${own}</b> of its dots on ${inked('AB'[mix])}.`;
+        case 'pushed': {
+          const before = pane.plainMatch[mix], drops = before !== null && pane.match !== null && pane.match < before - 0.02;
+          return `It puts <b>${own}</b> of its dots on ${inked('AB'[mix])}${drops ? `, but they cover it less well: the match drops from ${percent(before)} to <b>${match}</b>` : match && `, with a match of ${match}`}.`;
+        }
+      }
+    }
     case 'explore': return '';
   }
 }
@@ -111,6 +151,11 @@ export function takeaway(flow: Pane, diffusion: Pane, speed: string): string {
       ? 'Both models finish the drawing, but flow matching takes a far shorter route.'
       : 'Without added noise, diffusion takes a short route too. Next, see whether it can hurry.';
     case 'speed': return speed;
+    case 'guide': return !twoClasses() ? '' : {
+      nothing: 'A model that is told nothing draws from everything it saw in training.',
+      told: 'Conditioning chooses what to draw. The same model can draw either class, depending on what we tell it.',
+      pushed: `Guidance trades variety for certainty: the dots keep to ${asked()}, but cover less of it.`,
+    }[beat()];
     case 'explore': return '';
   }
 }

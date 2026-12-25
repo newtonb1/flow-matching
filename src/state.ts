@@ -5,7 +5,7 @@ import { Target } from './scoring';
 export const STEP_CHOICES = [50, 20, 10, 6, 4];
 
 /** The tour, in order. */
-export type Chapter = 'draw' | 'teach' | 'train' | 'generate' | 'speed' | 'explore';
+export type Chapter = 'draw' | 'teach' | 'train' | 'generate' | 'speed' | 'guide' | 'explore';
 
 /** Everything the user can change, shared by both model views. */
 export const state = {
@@ -35,6 +35,11 @@ export const hasDrawing = () => state.drawing.some(points => points.length > 0);
 /** The first two chapters are about the current drawing; after that, about what the models learned from. */
 export const beforeTraining = () => state.chapter === 'draw' || state.chapter === 'teach' || !state.trained;
 export const shownDrawing = (): Drawing => beforeTraining() ? state.drawing : state.trained!.drawing;
+/** Guidance needs a choice of classes. With one colour drawn, there is nothing to choose between. */
+export const twoClasses = () => shownDrawing().every(points => points.length > 0);
+/** Where the Guide chapter stands: the models are told nothing, told the class, or pushed beyond that. */
+export const beat = (guidance = state.guidance) => guidance === 0 ? 'nothing' : guidance <= 1 ? 'told' : 'pushed';
+export const PUSH = 3;
 export const isStale = () => !!state.trained && state.trained.version !== state.version;
 
 let target: Target | undefined;

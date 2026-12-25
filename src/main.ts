@@ -6,8 +6,8 @@ import type { Sampler } from './math/schedule';
 import { TOTAL_STEPS } from './math/trainer';
 import { WorkerPool } from './pool';
 import { SHAPES } from './shapes';
-import { beforeTraining, currentTarget, forgetTarget, hasDrawing, isStale, state, STEP_CHOICES, type Chapter } from './state';
-import { caption, CHAPTERS, NEXT, story, takeaway } from './tour';
+import { beat, beforeTraining, currentTarget, forgetTarget, hasDrawing, isStale, PUSH, shownDrawing, state, STEP_CHOICES, twoClasses, type Chapter } from './state';
+import { caption, CHAPTERS, next as nextLabel, story, takeaway } from './tour';
 import { blendRGB, clamp, LIT } from './ui/canvas';
 import { Easel, type Tool } from './ui/easel';
 import { Pane, startingNoise, type PaneEvents } from './ui/pane';
@@ -45,19 +45,33 @@ const place = () => CHAPTERS.findIndex(c => c.id === state.chapter);
 /** The later chapters need something trained to show. */
 const isOpen = (id: Chapter) => id === 'draw' || (id === 'teach' || id === 'train' ? hasDrawing() : !!state.trained);
 
+/** The class asked for outside the Guide chapter, which opens with its own. */
+let usualMix = 0;
+
 /** Goes to a chapter and sets the stage for it. */
 function enter(chapter: Chapter): void {
   if (!isOpen(chapter)) return;
+  if (state.chapter === 'guide') { state.mix = usualMix; state.guidance = 1; state.paths = true; }
+  usualMix = Math.round(state.mix);
   state.chapter = chapter;
   document.querySelector('main')!.dataset.chapter = chapter;
   for (const el of document.querySelectorAll<HTMLElement>('[data-in]'))
-    el.classList.toggle('away', !el.dataset.in!.split(' ').includes(chapter));
+    el.classList.toggle('away', !el.dataset.in!.split(' ').includes(chapter) || chapter === 'guide' && !twoClasses() && !!el.closest('.rows'));
   $('timeName').textContent = chapter === 'teach' ? 'Noise' : 'Progress';
   easel.enabled = chapter === 'draw' || chapter === 'explore';
   state.probe = null;
 
-  // the tour always shows plain sampling of one class; only Explore changes guidance or blends
+  // outside Guide and Explore, the tour always shows plain sampling of one class
   if (chapter !== 'explore') { state.guidance = 1; state.mix = Math.round(state.mix); state.field = false; state.paths = true; }
+  if (chapter === 'guide') {
+    // of the two classes in each example, B shows more clearly what guidance does
+    if (twoClasses()) { state.guidance = 0; state.mix = 1; }
+    state.paths = false;
+    for (const pane of panes) pane.example = null;
+  }
+  // with one class drawn, ask for that one
+  const [a, b] = shownDrawing();
+  if (!a.length !== !b.length) state.mix = a.length ? 0 : 1;
   state.steps = chapter === 'speed' ? 6 : 50;
   showSettings();
 
@@ -76,9 +90,13 @@ function goOn(): void {
   const { chapter, phase } = state;
   if (chapter === 'train' && (phase !== 'done' || isStale())) train();
   else if (chapter === 'explore') { if (phase === 'running' || phase === 'paused') togglePause(); else train(); }
+  else if (chapter === 'guide' && twoClasses() && beat() !== 'pushed') setGuidance(beat() === 'nothing' ? 1 : PUSH);
   else enter(CHAPTERS[place() + 1].id);
 }
-function goBack(): void { if (place() > 0) enter(CHAPTERS[place() - 1].id); }
+function goBack(): void {
+  if (state.chapter === 'guide' && twoClasses() && beat() !== 'nothing') setGuidance(beat() === 'pushed' ? 1 : 0);
+  else if (place() > 0) enter(CHAPTERS[place() - 1].id);
+}
 $('nextBtn').onclick = goOn;
 $('backBtn').onclick = goBack;
 
@@ -103,7 +121,7 @@ function refresh(): void {
     : chapter === 'train' && phase === 'running' ? `Training, ${left} s left`
     : chapter === 'train' && phase === 'paused' ? 'Paused'
     : chapter === 'train' && (phase !== 'done' || isStale()) ? 'Train both'
-    : NEXT[chapter]);
+    : nextLabel());
   $('backBtn').style.visibility = place() ? 'visible' : 'hidden';
 
   setText('status', phase === 'idle' ? 'not started' : `step ${step.toLocaleString()}`);
@@ -151,7 +169,7 @@ const THUMBNAILS_EVERY_MS = 2500;
 function train(): void {
   if (!hasDrawing()) return;
   const [a, b] = state.drawing;
-  if (!a.length || !b.length) state.mix = a.length ? 0 : 1;      // with one class drawn, ask for that one
+  if (!a.length || !b.length) state.mix = usualMix = a.length ? 0 : 1;      // with one class drawn, ask for that one
   state.phase = 'running';
   state.run++;
   state.trained = { version: state.version, drawing: [a.slice(), b.slice()] };
@@ -232,6 +250,11 @@ function setGuidance(w: number): void { state.guidance = w; settingChanged(); }
 guidance.oninput = () => setGuidance(+guidance.value);
 mix.oninput = () => { state.mix = +mix.value; settingChanged(); };
 mix.onchange = refreshThumbnails;
+for (const b of $('ask').children as HTMLCollectionOf<HTMLButtonElement>) b.onclick = () => {
+  state.mix = +b.dataset.mix!;
+  if (state.guidance === 0) state.guidance = 1;           // asking for a class means telling the model
+  settingChanged();
+};
 
 for (const [sampler, title] of [['ddpm', 'Adds fresh noise at every step'], ['ddim', 'Same model, no added noise']] as const) {
   const b = document.createElement('button');
@@ -249,11 +272,12 @@ function showSettings(): void {
   guidance.value = String(w);
   mix.value = String(m);
   $('wVal').textContent = w.toFixed(1);
-  $('wHint').textContent = w === 0 ? 'ignores class' : w < 1 ? 'weak' : w === 1 ? 'plain' : w <= 2.5 ? 'guided' : 'extrapolating';
+  $('wHint').textContent = w === 0 ? 'told nothing' : w < 1 ? 'weak' : w === 1 ? 'plain' : w <= 2.5 ? 'guided' : 'extrapolating';
   $('mixVal').textContent = m === 0 ? 'A' : m === 1 ? 'B' : m.toFixed(2);
   $('mixVal').style.color = `rgb(${blendRGB(LIT, m)})`;
   for (const b of $('steps').children) press(b, b.textContent === String(steps));
   for (const b of diffusion.tools.querySelectorAll('button')) press(b, b.dataset.sampler === state.diffusionSampler);
+  for (const b of $('ask').children as HTMLCollectionOf<HTMLElement>) press(b, w > 0 && b.dataset.mix === String(m));
   press($('tPaths'), state.paths);
   press($('tField'), state.field);
   for (const pane of panes) pane.markGuidance();
@@ -262,7 +286,7 @@ function showSettings(): void {
 
 function settingChanged(): void {
   showSettings();
-  if (state.chapter === 'explore') setProgress(1);
+  if (state.chapter === 'explore' || state.chapter === 'guide') setProgress(1);
   else { showProgress(state.progress); if (!state.playing && !calmMotion) play(1); }
   sample();
   refresh();
@@ -292,7 +316,7 @@ function play(...to: number[]): void {
   setPlaying(true);
 }
 function togglePlay(): void {
-  if (state.chapter === 'draw' || state.chapter === 'train') return;
+  if (state.chapter === 'draw' || state.chapter === 'train' || state.chapter === 'guide') return;
   if (state.playing) setPlaying(false);
   else if (state.chapter === 'teach') { showProgress(1); play(0, ANSWER_AT); }
   else play(1);

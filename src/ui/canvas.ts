@@ -56,13 +56,18 @@ export function paintDrawing({ ctx, W }: Surface, drawing: Drawing, alpha: numbe
   }
 }
 
-export function arrow(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, color: string, width: number, head: number): void {
+/** Where the curve of a bent arrow is pulled towards. `bow` is how far sideways, as a share of the arrow's length. */
+export const bend = (x0: number, y0: number, x1: number, y1: number, bow: number): [number, number] =>
+  [(x0 + x1) / 2 - (y1 - y0) * bow, (y0 + y1) / 2 + (x1 - x0) * bow];
+
+export function arrow(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, color: string, width: number, head: number, bow = 0): void {
   const length = Math.hypot(x1 - x0, y1 - y0);
   if (length < 1) return;
-  const ux = (x1 - x0) / length, uy = (y1 - y0) / length, h = Math.min(head, length * 0.6);
+  const [cx, cy] = bend(x0, y0, x1, y1, bow), reach = Math.hypot(x1 - cx, y1 - cy);
+  const ux = (x1 - cx) / reach, uy = (y1 - cy) / reach, h = Math.min(head, length * 0.6);
   ctx.strokeStyle = ctx.fillStyle = color;
   ctx.lineWidth = width;
-  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1 - ux * h * 0.8, y1 - uy * h * 0.8); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo(cx, cy, x1 - ux * h * 0.8, y1 - uy * h * 0.8); ctx.stroke();
   ctx.beginPath();
   ctx.moveTo(x1, y1);
   ctx.lineTo(x1 - ux * h - uy * h * 0.5, y1 - uy * h + ux * h * 0.5);

@@ -97,7 +97,7 @@ canvas.over { touch-action: pan-y; cursor: crosshair; }
 .row > div { display: flex; align-items: center; gap: 10px; min-width: 0; }
 #presets { gap: 0; margin-left: -7px; flex-wrap: wrap; }
 #presets button { padding: 4px 7px; }
-#steps { gap: 4px; margin-left: -9px; }
+#steps, #ask { gap: 4px; margin-left: -9px; }
 #takeaway { grid-area: takeaway; margin: 10px 0 0; padding: 3px 0 3px 13px; border-left: 2px solid var(--bone); font: 400 18px/1.35 var(--serif); }
 #takeaway:empty { display: none; }
 [data-chapter=teach] #time { direction: rtl; }

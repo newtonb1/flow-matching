@@ -7,9 +7,9 @@ import { alphaBar, blend, flowTime, timestep, TIMESTEPS, type Method, type Sampl
 import { TOTAL_STEPS, type Classes } from '../math/trainer';
 import type { FromWorker, Progress, ToWorker } from '../messages';
 import { newWorker, type WorkerPool } from '../pool';
-import { VIEW } from '../scoring';
-import { beforeTraining, currentTarget, shownDrawing, state } from '../state';
-import { arrow, blendRGB, BONE, clamp, clear, LIT, locate, paintDrawing, paintFrame, toX, toY, WELL, type RGB, type Surface } from './canvas';
+import { VIEW, type Score } from '../scoring';
+import { beforeTraining, currentTarget, PUSH, shownDrawing, state, twoClasses } from '../state';
+import { arrow, bend, blendRGB, BONE, clamp, clear, LIT, locate, paintDrawing, paintFrame, toX, toY, WELL, type RGB, type Surface } from './canvas';
 import { ParticleView } from './particles';
 
 /** Paths are shown at this many moments, whatever the number of sampling steps. */
@@ -20,6 +20,9 @@ const THUMBNAIL_PARTICLES = 700;
 const GLIDE_MS = 800;
 /** How good a match counts as having learned the drawing. */
 export const PASS_MARK = 0.8;
+/** The moment at which the Guide chapter stops one dot to ask where it is heading. */
+const HALFWAY = 0.5;
+const TOLD_NOTHING: RGB = [227, 218, 201];
 const PREVIEW_MS = 120;                  // shortest time between previews while training
 
 /** Both models start from exactly the same noise. */
@@ -46,6 +49,8 @@ const gridPoints = Float32Array.from({ length: GRID * GRID * 2 }, (_, k) => {
 
 export const percent = (v: number | null) => v === null ? '–' : `${Math.round(v * 100)}%`;
 const length = (a: ArrayLike<number>) => Math.hypot(a[0], a[1]);
+/** The angle between two directions, 0 to π. */
+const angle = (ax: number, ay: number, bx: number, by: number) => Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by));
 
 interface Thumbnail { guidance: number; button: HTMLButtonElement; canvas: HTMLCanvasElement; caption: HTMLElement; ends: Float32Array | null; mix: number }
 
@@ -63,6 +68,12 @@ export class Pane {
   readonly supported: boolean;
   /** How closely the latest sample matches the class asked for, 0 to 1. */
   match: number | null = null;
+  /** The latest score, and what was asked for. */
+  scored: { on: Score['on']; guidance: number; mix: number } | null = null;
+  /** The match without guidance, for each class. */
+  plainMatch: [number | null, number | null] = [null, null];
+  /** The dot that the Guide chapter stops halfway. */
+  example: { x: number; y: number; mix: number } | null = null;
   /** The training step at which the match first passed PASS_MARK. */
   passedAt: number | null = null;
   /** Distance a typical particle travels, as a multiple of going straight there. */
@@ -93,6 +104,8 @@ export class Pane {
   private epoch = 0;
   private shownMix = 0;
   private goalMix = 0;
+  private shownGuidance = 1;
+  private goalGuidance = 1;
   private glideUntil = 0;
 
   private wanted = false;
@@ -143,7 +156,8 @@ export class Pane {
   /* ------------------------------------------------------------ training */
   train(data: Classes): void {
     this.step = this.loss = this.secondsLeft = 0;
-    this.floor = this.match = this.passedAt = this.travel = null;
+    this.floor = this.match = this.passedAt = this.travel = this.scored = this.example = null;
+    this.plainMatch = [null, null];
     this.curve = [];
     this.failure = '';
     this.weights = null;
@@ -232,8 +246,10 @@ export class Pane {
     this.sampling = false;
     if (epoch === this.epoch) {
       this.goalMix = mix;
+      this.goalGuidance = guidance;
       this.glideUntil = performance.now() + GLIDE_MS;
-      this.showScore(mix);
+      this.showScore(mix, guidance);
+      if (state.chapter === 'guide' && this.example?.mix !== mix) this.example = this.chooseExample(mix);
       this.travel = this.measureTravel();
       if (this.passedAt === null && this.match !== null && this.match >= PASS_MARK) this.passedAt = step;
       this.events.scored();
@@ -268,16 +284,18 @@ export class Pane {
     return end.reduce((sum, [, loss]) => sum + loss, 0) / end.length;
   }
 
-  private showScore(mix: number): void {
+  private showScore(mix: number, guidance: number): void {
     const { on, match } = currentTarget().score(this.goal.subarray(FRAMES * PARTICLES * 2)), drawing = shownDrawing();
     this.find('.readout').hidden = false;
     this.find('.readA').hidden = !drawing[0].length;
     this.find('.readB').hidden = !drawing[1].length;
     this.find('.onA').textContent = percent(on[0]);
     this.find('.onB').textContent = percent(on[1]);
-    // a match only means something against a single class
-    const wanted = mix === 0 ? match[0] : mix === 1 ? match[1] : null;
+    // a match only means something against a single class that was asked for
+    const wanted = guidance === 0 ? null : mix === 0 ? match[0] : mix === 1 ? match[1] : null;
     this.match = wanted;
+    this.scored = { on, guidance, mix };
+    if (guidance === 1 && (mix === 0 || mix === 1)) this.plainMatch[mix] = wanted;
     this.find('.match').textContent = wanted === null ? '' : `${percent(wanted)} match`;
   }
 
@@ -308,6 +326,7 @@ export class Pane {
       if (arrived) this.glideUntil = 0;
       for (let k = 0; k < shown.length; k++) shown[k] += (goal[k] - shown[k]) * a;
       this.shownMix += (this.goalMix - this.shownMix) * a;
+      this.shownGuidance += (this.goalGuidance - this.shownGuidance) * a;
       this.particles.positionsChanged();
       this.dirty = true;
     }
@@ -316,7 +335,7 @@ export class Pane {
     const lesson = state.chapter === 'teach', idle = beforeTraining() && !lesson, ofA = this.lessonA();
     this.particles.draw({
       groups: lesson ? [{ color: LIT[0], count: ofA }, { color: LIT[1], count: PARTICLES - ofA }]
-        : [{ color: idle ? [168, 161, 145] : blendRGB(LIT, this.shownMix), count: PARTICLES }],
+        : [{ color: idle ? [168, 161, 145] : blendRGB([TOLD_NOTHING, blendRGB(LIT, this.shownMix)], Math.min(1, this.shownGuidance)), count: PARTICLES }],
       idle,
       // 2,000 random walks overlap into haze and say nothing that the bold paths do not
       paths: state.paths && this.sampler !== 'ddpm' && !lesson,
@@ -349,10 +368,10 @@ export class Pane {
     paintDrawing(surface, drawing, 0.14, radius);
     t.caption.textContent = '';
     if (!t.ends) return;
-    ctx.fillStyle = `rgba(${blendRGB(LIT, t.mix)},0.75)`;
+    ctx.fillStyle = `rgba(${t.guidance ? blendRGB(LIT, t.mix) : TOLD_NOTHING},0.75)`;
     for (let i = 0; i < t.ends.length; i += 2)
       ctx.fillRect(toX(t.ends[i], W) - radius * 0.55, toY(t.ends[i + 1], W) - radius * 0.55, radius * 1.1, radius * 1.1);
-    if (t.mix === 0 || t.mix === 1) t.caption.textContent = percent(currentTarget().score(t.ends).match[t.mix]);
+    if (t.guidance && (t.mix === 0 || t.mix === 1)) t.caption.textContent = percent(currentTarget().score(t.ends).match[t.mix]);
   }
 
   /** The baseline spans the whole of training, so the length of the line doubles as progress. */
@@ -412,6 +431,7 @@ export class Pane {
     const surface = clear(this.find('canvas.over'));
     if (state.chapter === 'teach') { this.drawAnswers(surface); return; }
     if (!this.weights || beforeTraining()) return;
+    if (state.chapter === 'guide') { if (twoClasses()) this.drawTwoAnswers(surface); return; }
     const p = Math.min(state.progress, 0.96);           // just before the end, where there is still something to predict
     if (state.field) this.drawField(surface, p);
     if (state.paths) this.drawTracers(surface);
@@ -422,8 +442,8 @@ export class Pane {
    * What the network says at some positions, for no class, the requested class, and guided.
    * Arrows show which way particles are pushed: the velocity, or away from the predicted noise.
    */
-  private ask(points: Float32Array, p: number) {
-    const { network } = this, n = points.length / 2, flow = this.method === 'flow', { mix, guidance } = state;
+  private ask(points: Float32Array, p: number, guidance = state.guidance, mix = state.mix) {
+    const { network } = this, n = points.length / 2, flow = this.method === 'flow';
     const t = flow ? flowTime(p) : timestep(p) / TIMESTEPS;
     const read = (classed: boolean) => {
       for (let i = 0; i < n; i++) network.setClass(i, classed ? 1 - mix : 0, classed ? mix : 0, classed ? 0 : 1);
@@ -435,9 +455,93 @@ export class Pane {
     const guided = none.map((v, k) => v + guidance * (classed[k] - v));
     const [signal, spread] = blend(this.method, p);
     // where the model thinks each position will end up
-    const guess = guided.map((v, k) => flow ? points[k] + (1 - t) * v : clamp((points[k] - spread * v) / signal, -1.5, 1.5));
+    const land = (a: Float32Array) => a.map((v, k) => flow ? points[k] + (1 - t) * v : clamp((points[k] - spread * v) / signal, -1.5, 1.5));
     const push = (a: Float32Array) => flow ? a : a.map(v => -v);
-    return { none: push(none), classed: push(classed), guided: push(guided), guess };
+    return { none: push(none), classed: push(classed), guided: push(guided), guess: land(guided), guessNone: land(none), guessClassed: land(classed) };
+  }
+
+  /** Finds a dot halfway whose answers point clearly different ways, with room on screen for all three. */
+  private chooseExample(mix: number): Pane['example'] {
+    const from = Math.round(HALFWAY * FRAMES) * PARTICLES * 2, points = this.goal.slice(from, from + GRID * GRID * 2);
+    const { guess, guessNone, guessClassed } = this.ask(points, HALFWAY, PUSH, mix);
+    let best = 0, most = -Infinity;
+    for (let i = 0; i < GRID * GRID; i++) {
+      const [x, y] = [i * 2, i * 2 + 1], far = (a: Float32Array) => Math.hypot(a[x] - points[x], a[y] - points[y]);
+      const edge = Math.max(...[points, guess, guessNone, guessClassed].flatMap(a => [Math.abs(a[x]), Math.abs(a[y])]));
+      const apart = Math.hypot(guessClassed[x] - guessNone[x], guessClassed[y] - guessNone[y]);
+      const turn = angle(guessNone[x] - points[x], guessNone[y] - points[y], guessClassed[x] - points[x], guessClassed[y] - points[y]);
+      const score = Math.min(turn, 0.9) + Math.min(apart, 0.5) / 2
+        - 4 * Math.max(0, 0.45 - Math.min(far(guess), far(guessNone), far(guessClassed))) - 10 * Math.max(0, edge - 1);
+      if (score > most) { most = score; best = i; }
+    }
+    return { x: points[best * 2], y: points[best * 2 + 1], mix };
+  }
+
+  /**
+   * One dot halfway, and where the model would send it: told nothing, told the class, and guided.
+   * The three lie on one line, with guidance setting how far along it to go. This holds for both methods.
+   */
+  private drawTwoAnswers({ ctx, W, dpr }: Surface): void {
+    const at = state.probe ?? this.example, w = this.shownGuidance;
+    if (!at) return;
+    const { guess, guessNone, guessClassed } = this.ask(Float32Array.of(at.x, at.y), HALFWAY, w, this.goalMix);
+    const point = (a: ArrayLike<number>): [number, number] => [toX(a[0], W), toY(a[1], W)];
+    const start = point([at.x, at.y]), none = point(guessNone), classed = point(guessClassed), guided = point(guess);
+    const ink = `rgb(${blendRGB(LIT, this.goalMix)})`, bone = `rgb(${BONE})`, grey = '#a8a294';
+    // arrows that would lie on top of each other bow apart
+    const turn = angle(none[0] - start[0], none[1] - start[1], classed[0] - start[0], classed[1] - start[1]), bow = 0.24 * Math.max(0, 1 - turn / 0.4);
+    const lines: [number, number][] = [];                // points along everything drawn, for the names to avoid
+    const trace = (from: [number, number], to: [number, number], bent: number) => {
+      const by = bend(...from, ...to, bent);
+      for (let s = 0; s <= 1; s += 0.04) lines.push([0, 1].map(k => (1 - s) ** 2 * from[k] + 2 * s * (1 - s) * by[k] + s * s * to[k]) as [number, number]);
+    };
+    const outlined = (to: [number, number], color: string, width: number, bent: number) => {
+      arrow(ctx, ...start, ...to, WELL, (width + 3) * dpr, (width * 3 + 7) * dpr, bent);
+      arrow(ctx, ...start, ...to, color, width * dpr, (width * 3 + 4) * dpr, bent);
+      trace(start, to, bent);
+    };
+    const tags: [string, string, [number, number]][] = [];
+    outlined(none, grey, 2, bow);
+    tags.push(['told nothing', grey, none]);
+    if (w > 0.05) { outlined(classed, ink, 2.4, 0); tags.push([`told ${'AB'[Math.round(this.goalMix)]}`, ink, classed]); }
+    if (w > 1.05) {
+      ctx.setLineDash([3 * dpr, 3 * dpr]);
+      ctx.strokeStyle = `rgba(${BONE},0.8)`;
+      ctx.lineWidth = 1.2 * dpr;
+      ctx.beginPath(); ctx.moveTo(...none); ctx.lineTo(...guided); ctx.stroke();
+      ctx.setLineDash([]);
+      trace(none, guided, 0);
+      outlined(guided, bone, 3, -bow);
+      tags.push([`guided ${w.toFixed(1).replace('.0', '')}×`, bone, guided]);
+    }
+    ctx.fillStyle = bone;
+    ctx.strokeStyle = WELL;
+    ctx.lineWidth = 2 * dpr;
+    ctx.beginPath(); ctx.arc(...start, 5 * dpr, 0, 6.2832); ctx.fill(); ctx.stroke();
+
+    // each name goes beyond its arrow or to one side of the tip, wherever it covers the least
+    ctx.font = `600 ${12 * dpr}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const placed: { x: number; y: number; half: number }[] = [];
+    for (const [text, color, [tx, ty]] of tags.reverse()) {
+      const reach = Math.hypot(tx - start[0], ty - start[1]) || 1, ux = (tx - start[0]) / reach, uy = (ty - start[1]) / reach;
+      const half = ctx.measureText(text).width / 2 + 5 * dpr, high = 9 * dpr;
+      let least = Infinity, x = 0, y = 0;
+      for (const away of [1, 2, 3]) for (const turned of [0, 0.8, -0.8, 1.57, -1.57, 2.2, -2.2]) {
+        const dx = ux * Math.cos(turned) - uy * Math.sin(turned), dy = ux * Math.sin(turned) + uy * Math.cos(turned);
+        const X = clamp(tx + dx * (half + 6 * dpr * away), half + 2 * dpr, W - half - 2 * dpr), Y = clamp(ty + dy * (high + 9 * dpr * away), high + 2 * dpr, W - 32 * dpr);
+        const covered = lines.filter(([px, py]) => Math.abs(px - X) < half + 2 * dpr && Math.abs(py - Y) < high + 2 * dpr).length
+          + 1000 * placed.filter(o => Math.abs(o.x - X) < o.half + half && Math.abs(o.y - Y) < 2 * high + 2 * dpr).length;
+        const cost = covered + Math.abs(turned) + 3 * (away - 1);
+        if (cost < least) { least = cost; x = X; y = Y; }
+      }
+      placed.push({ x, y, half });
+      ctx.fillStyle = `${WELL}d9`;
+      ctx.beginPath(); ctx.roundRect(x - half, y - high, half * 2, high * 2, 4 * dpr); ctx.fill();
+      ctx.fillStyle = color;
+      ctx.fillText(text, x, y);
+    }
   }
 
   private drawField({ ctx, W, dpr }: Surface, p: number): void {
