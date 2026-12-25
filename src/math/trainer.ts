@@ -30,7 +30,7 @@ export class Trainer {
     this.data = data;
     this.present = [0, 1].filter(c => data[c].length > 0);
     this.steps = 0;
-    this.network.initialise();
+    this.network.initialize();
   }
 
   /** Draws a batch. This is the only place where training the two methods differs. */

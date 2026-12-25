@@ -18,6 +18,7 @@ body { margin: 0; background: var(--bg); color: var(--bone);
 
 header { display: flex; align-items: center; gap: 24px; padding: 12px 0 9px; border-bottom: 1px solid var(--line); }
 h1 { margin: 0; font: 400 20px/1 var(--serif); white-space: nowrap; }
+#logo { width: 26px; height: 28px; margin: -8px 10px -8px 0; vertical-align: middle; }
 header > button { margin-left: auto; white-space: nowrap; }
 #chapters { display: flex; gap: 2px; margin: 0 auto; }
 #chapters button { display: flex; gap: 7px; white-space: nowrap; border-radius: 5px; }

@@ -7,7 +7,7 @@ import { randn } from './random';
 import { alphaBar, TIMESTEPS, type Method } from './schedule';
 import { HIDE_CLASS, type Classes } from './trainer';
 
-/** Detail finer than this is treated as blur. Otherwise a perfect model would memorise single points. */
+/** Detail finer than this is treated as blur. Otherwise a perfect model would memorize single points. */
 const BLUR = 0.004;
 const SAMPLES = 6000;
 const MOST_POINTS = 1000;                // per class: plenty, and it keeps this quick

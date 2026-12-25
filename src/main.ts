@@ -321,7 +321,7 @@ addEventListener('keydown', e => {
   else if (!easel.enabled) return;
   else if (key === '1') setTool('A');
   else if (key === '2') setTool('B');
-  else if (key === 'e') setTool('erase');
+  else if (key === 'e') easel.wipe(0, 1);
   else if (key === '[' || key === ']') brush.value = String(easel.brush = clamp(easel.brush + (key === ']' ? 0.01 : -0.01), 0.01, 0.12));
 });
 document.addEventListener('visibilitychange', sample);

@@ -43,8 +43,8 @@ export function story(): { headline: string; lead: string } {
       headline: 'Both models can now draw it',
       lead: 'They had the same amount of practice, but look at how soon each one got there.',
     } : {
-      headline: 'Now both models practise',
-      lead: 'Each model sees dots that have strayed from the drawing and practises sending them back. The dots below show how well it can draw so far.',
+      headline: 'Now both models practice',
+      lead: 'Each model sees dots that have strayed from the drawing and practices sending them back. The dots below show how well it can draw so far.',
     };
     case 'generate': return {
       headline: 'Watch each model draw',

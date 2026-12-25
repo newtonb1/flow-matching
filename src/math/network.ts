@@ -54,7 +54,7 @@ export class Network {
   }
 
   /** Random starting weights, N(0, 2 / inputs), with zero biases. */
-  initialise(): void {
+  initialize(): void {
     this.weights.fill(0);
     for (const { inputs, outputs, weights } of LAYERS)
       for (let i = 0; i < inputs * outputs; i++) this.weights[weights + i] = randn() * Math.sqrt(2 / inputs);
