@@ -1,6 +1,10 @@
 // The words of the tour: what each chapter says, given where things stand.
+//
+// House style: balanced, leaning towards verbs. Say who does what ("the model adds noise") rather than
+// "noise is added" or "the addition of noise", but keep a noun where it names something the reader
+// has already seen. No term appears before the thing it names.
 import { isStale, state, type Chapter } from './state';
-import { PASS_MARK, percent, type Pane } from './ui/pane';
+import { percent, type Pane } from './ui/pane';
 
 export const CHAPTERS: { id: Chapter; name: string }[] = [
   { id: 'draw', name: 'Draw' },
@@ -12,63 +16,100 @@ export const CHAPTERS: { id: Chapter; name: string }[] = [
 ];
 
 export const NEXT: Record<Chapter, string> = {
-  draw: 'Next: how they learn',
+  draw: 'Next: teach them',
   teach: 'Next: train them',
-  train: 'Next: generate',
-  generate: 'Next: use fewer steps',
-  speed: 'Next: explore',
+  train: 'Next: watch them draw',
+  generate: 'Next: make them hurry',
+  speed: 'Next: try it yourself',
   explore: '',
 };
 
+const about = (step: number) => (Math.max(1, Math.round(step / 50)) * 50).toLocaleString();
+const times = (ratio: number) => `${ratio < 4 ? +ratio.toFixed(1) : Math.round(ratio)}×`;
+const finished = () => state.phase === 'done' && !isStale();
+
 export function story(): { headline: string; lead: string } {
-  const { chapter, phase, steps } = state;
+  const { chapter, steps } = state;
   switch (chapter) {
     case 'draw': return {
-      headline: 'Choose something for them to learn',
-      lead: 'Two models will each learn to turn random dots into this drawing. Pick an example, or paint your own in one or two colours.',
+      headline: 'Can a model learn to draw this?',
+      lead: 'Two models start with random dots and learn to move them until they form your drawing.',
     };
     case 'teach': return {
-      headline: 'Both learn from noisy examples, but answer different questions',
-      lead: 'The drawing is mixed with random noise, and the model is asked about the result. Drag the slider to change the mix.',
+      headline: 'Each model learns by watching the drawing fall apart',
+      lead: 'Once a model can undo that, it can start from random dots and build the drawing. The two models watch it fall apart in different ways.',
     };
-    case 'train': return phase === 'done' && !isStale() ? {
-      headline: 'Both have learned the drawing',
-      lead: 'Each loss settles near the lowest its question allows, the dashed line. The questions differ, so compare each loss with its own line, not with the other loss.',
+    case 'train': return finished() ? {
+      headline: 'Both models can now draw it',
+      lead: 'They had the same amount of practice, but look at how soon each one got there.',
     } : {
-      headline: 'Train both at once',
-      lead: 'Each trains for 6,000 steps. The dots show what it would generate at that moment.',
+      headline: 'Now both models practise',
+      lead: 'Each model sees dots that have strayed from the drawing and practises sending them back. The dots below show how well it can draw so far.',
     };
     case 'generate': return {
-      headline: 'Generate: from random dots to the drawing',
-      lead: 'Both start from the same dots and take 50 steps. With that many, both get there. Watch how they travel.',
+      headline: 'Watch each model draw',
+      lead: 'Both start with the same random dots and take 50 small steps to move them into place.',
     };
     case 'speed': return {
-      headline: 'Fewer steps means faster. Which one holds up?',
-      lead: steps === 50 ? 'Every step runs the whole network once, so the time taken grows with the number of steps. Try fewer.'
-        : `Every step runs the whole network once, so ${steps} steps are about ${+(50 / steps).toFixed(steps === 20 ? 1 : 0)}× faster than 50.`,
+      headline: 'What happens when they have to hurry?',
+      lead: steps === 50 ? 'Every step costs computing time. Cut the 50 steps to 10, 6 or 4 and see who can still draw.'
+        : `Every step costs computing time. With ${steps} steps instead of 50, a model finishes about ${times(50 / steps)} faster.`,
     };
     case 'explore': return {
-      headline: 'Explore',
-      lead: 'Every control is here, including guidance: how hard to push towards one colour. Hover over a model to see its prediction there.',
+      headline: 'Try it yourself',
+      lead: 'Change the drawing or any setting and see what happens. Turn up the guidance to make a model stick harder to the colour you ask for.',
     };
   }
 }
 
+/** One or two sentences under each model. */
 export function caption(pane: Pane): string {
   const flow = pane.method === 'flow', match = pane.match === null ? '' : percent(pane.match);
+  const travel = pane.travel === null ? '' : ` A typical dot travels <b>${times(pane.travel)}</b> the shortest distance.`;
   switch (state.chapter) {
-    case 'draw': return flow ? 'Starts from random dots.' : 'Starts from the same random dots.';
+    case 'draw': return flow ? 'Flow matching is the newer method.' : 'Diffusion powers many of today’s image generators.';
     case 'teach': return flow
-      ? 'Drawing and noise are joined by a straight line. <b>Which way is the drawing, and how far?</b>'
-      : 'Noise is blended in along a curve. <b>What noise was added?</b>';
+      ? 'Each dot slides straight to a random spot. The model learns to answer: <b>Which way is the drawing, and how far?</b>'
+      : 'Random knocks, called noise, scatter each dot. The model learns to answer: <b>What noise was added?</b>';
     case 'train':
-      if (!pane.step || isStale() && state.phase !== 'running') return 'Not trained on this drawing yet.';
-      return pane.passedAt === null ? `Learning. ${match && `${match} match so far.`}`
-        : `Reached a match of ${percent(PASS_MARK)} <b>around step ${(Math.round(pane.passedAt / 50) * 50).toLocaleString()}</b>${match && `, now ${match}`}.`;
-    case 'generate': return flow ? '<b>Smooth paths.</b> Nothing is random after the start.'
-      : state.diffusionSampler === 'ddpm' ? '<b>Jumpy paths.</b> A little fresh noise is added after every step.'
-      : '<b>Smooth paths.</b> The same trained model, without the fresh noise.';
-    case 'speed': return match && `<b>${match} match</b> with ${state.steps} steps.`;
+      if (!pane.step || isStale() && state.phase !== 'running') return 'This model has not seen the drawing yet.';
+      if (pane.passedAt === null) return match ? `Still learning, with a match of ${match} so far.` : 'Still learning.';
+      return `It drew the shape well <b>after about ${about(pane.passedAt)} steps</b>${match && ` and now reaches a match of ${match}`}.`;
+    case 'generate':
+      if (flow) return `The dots head almost straight for the drawing.${travel}`;
+      return state.diffusionSampler === 'ddpm' ? `The dots stagger, because the model adds fresh noise at every step.${travel}`
+        : `The same model, but now it adds no noise, so the dots glide.${travel}`;
+    case 'speed': {
+      if (pane.match === null) return '';
+      const name = flow ? 'Flow matching' : 'Diffusion';
+      if (pane.match >= 0.75) return `${name} still draws it well: <b>${match} match</b>.`;
+      if (pane.match >= 0.5) return `${name} starts to blur the shape: <b>${match} match</b>.`;
+      return `${name} loses the shape: <b>${match} match</b>. ${flow ? 'Even it needs a few steps.' : 'It runs out of steps while its dots are still noisy.'}`;
+    }
+    case 'explore': return '';
+  }
+}
+
+/** The one thing to remember from this chapter. */
+export function takeaway(flow: Pane, diffusion: Pane, speed: string): string {
+  switch (state.chapter) {
+    case 'draw': return 'Watch for two things: which model learns sooner, and which one draws faster.';
+    case 'teach': return 'Flow matching learns to retrace straight lines. Diffusion learns to undo random knocks.';
+    case 'train': {
+      if (!finished()) return '';
+      const a = flow.passedAt, b = diffusion.passedAt;
+      if (!a || !b) return a ? 'Flow matching learned to draw it well. Diffusion did not quite get there.'
+        : b ? 'Diffusion learned to draw it well. Flow matching did not quite get there.' : '';
+      const ratio = b / a;
+      // one run is too noisy to quote a ratio, so give both counts and let the reader compare
+      if (ratio > 1.15) return `Flow matching learned sooner: it could draw well after about ${about(a)} steps, diffusion after about ${about(b)}.`;
+      if (ratio < 0.87) return `Diffusion learned sooner this time: it could draw well after about ${about(b)} steps, flow matching after about ${about(a)}.`;
+      return 'Both models learned about equally fast this time.';
+    }
+    case 'generate': return state.diffusionSampler === 'ddpm'
+      ? 'Both models finish the drawing, but flow matching takes a far shorter route.'
+      : 'Without added noise, diffusion takes a short route too. Next, see whether it can hurry.';
+    case 'speed': return speed;
     case 'explore': return '';
   }
 }

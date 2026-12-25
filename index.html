@@ -62,9 +62,9 @@
       </div></div>
       <div class="row" data-in="teach generate speed explore"><span class="k" id="timeName">Sampling</span><div>
         <button id="playBtn" title="Play (Space)" aria-label="Play" style="margin-left:-9px"><svg class="ico" viewBox="0 0 24 24"><path id="playIcon" d="M7 5v14l11-7z"/></svg></button>
-        <span class="hint" data-in="teach">noise</span>
+        <span class="hint" data-in="teach">none</span>
         <input id="time" type="range" min="0" max="1" step="0.001" value="1" aria-label="From noise to drawing">
-        <span class="hint" data-in="teach">drawing</span>
+        <span class="hint" data-in="teach">all</span>
         <span class="num" id="stepLabel" data-in="generate speed explore"></span>
         <span style="display:flex; gap:4px" data-in="explore">
           <button id="tPaths" aria-pressed="true" title="Show the paths of a few dots">Paths</button>
@@ -81,15 +81,18 @@
         <input id="mix" type="range" min="0" max="1" step="0.01" value="0" aria-label="Class, from A to B">
         <span class="num" id="mixVal">A</span>
       </div></div>
-      <p class="note" data-in="train">Held equal: the network, the drawing, the number of steps and the starting dots.</p>
-      <p class="note" data-in="teach">The arrows are the answers each model is trained to give, shown for five dots.</p>
-      <p class="note" data-in="generate">Five dots are traced. An open circle marks where each one starts.</p>
-      <p class="note" data-in="speed" id="verdict"></p>
+      <p class="note" data-in="draw">Pick an example, or paint your own in one or two colours.</p>
+      <p class="note" data-in="teach">We trace five dots. Each arrow shows the answer the model should give: how to send that dot back.</p>
+      <p class="note" data-in="train">Each curve shows how much the model still gets wrong, and the dashed line shows the least it could. The two models answer different questions, so don’t compare one curve with the other.</p>
+      <p class="note" data-in="generate">We trace five dots. An open circle marks where each one starts.</p>
+      <p class="note" data-in="speed">“Match” compares the dots with your drawing. Identical dots would score 100%.</p>
     </div>
   </section>
 
   <section id="flow" aria-label="Flow matching"></section>
   <section id="diffusion" aria-label="Diffusion"></section>
+
+  <p id="takeaway" aria-live="polite"></p>
 
   <section id="speed" data-in="speed" aria-label="Quality at each number of steps">
     <canvas id="speedChart"></canvas>
@@ -101,7 +104,7 @@
 </div>
 
 <template id="paneTemplate">
-  <div class="title"><h2></h2><span class="does"></span><div class="tools"></div></div>
+  <div class="title"><h2></h2><div class="tools"></div></div>
   <div class="stage">
     <canvas class="under"></canvas>
     <canvas class="gl"></canvas>
@@ -114,15 +117,15 @@
     </div>
   </div>
   <p class="caption" data-in="draw teach train generate speed"></p>
-  <div class="meters" data-in="teach train explore">
+  <div class="meters" data-in="train explore">
     <div class="meter" data-in="train explore">
       <canvas class="spark" aria-label="Training loss"></canvas>
-      <span class="cap lossCap">loss –</span>
+      <span class="cap lossCap">error –</span>
       <div class="tip" hidden></div>
     </div>
-    <div class="meter" data-in="teach explore" title="How much of the mix is drawing (solid) and noise (dashed)">
+    <div class="meter" data-in="explore" title="How much of the mix is drawing (solid) and noise (dashed)">
       <canvas class="sched" aria-label="Drawing and noise in the mix"></canvas>
-      <span class="cap"><b>— drawing</b> ┄ noise<span class="recipe" data-in="teach"></span></span>
+      <span class="cap"><b>— drawing</b> ┄ noise</span>
     </div>
   </div>
   <div class="tiles" data-in="explore"></div>
@@ -130,25 +133,26 @@
 
 <dialog id="help">
   <div class="head"><h1>Details</h1><button id="helpClose" class="outline">Close</button></div>
-  <p>Two small, identical networks learn to turn the same random dots into your drawing, by two different routes.</p>
+  <p>This panel is for readers who want the technical terms. Two small, identical networks learn to turn the same random dots into your drawing.</p>
   <table>
     <tr><th></th><th>Flow matching</th><th>Diffusion (DDPM)</th></tr>
-    <tr><td>Training input</td><td><code>t·data + (1−t)·noise</code></td><td><code>√ᾱ·data + √(1−ᾱ)·noise</code></td></tr>
-    <tr><td>Learns</td><td>the velocity, <code>data − noise</code></td><td>the noise that was added</td></tr>
-    <tr><td>Sampling</td><td>follows the velocity, with no randomness</td><td>removes predicted noise, then adds a little fresh noise</td></tr>
+    <tr><td>Sees in training</td><td><code>t·data + (1−t)·noise</code></td><td><code>√ᾱ·data + √(1−ᾱ)·noise</code></td></tr>
+    <tr><td>Predicts</td><td>the velocity, <code>data − noise</code></td><td>the noise</td></tr>
+    <tr><td>Draws by</td><td>following the velocity</td><td>removing the predicted noise, then adding a little fresh noise</td></tr>
   </table>
-  <p><b>DDIM</b> samples the same trained diffusion model without the fresh noise.</p>
-  <h2>Guidance</h2>
-  <p>The class is hidden 10% of the time in training. Both models are then guided the same way, <code>null + w·(class − null)</code>. <code>w = 0</code> ignores the class, <code>1</code> is ordinary conditional sampling, and higher values extrapolate.</p>
+  <p><b>DDIM</b> uses the same trained diffusion model but adds no fresh noise.</p>
+  <p>The Teach screen shows diffusion's random walk, one knock after another. In practice, training jumps straight to any point of that walk using the formula above, which gives the same result.</p>
+  <h2>Why diffusion needs more steps here</h2>
+  <p>Its schedule leaves more noise for the end. When 6 steps are allowed and one remains, diffusion's dots still carry about three times as much noise as flow matching's, so the last step has too much to fix. That is why DDIM also struggles, although its dots travel almost straight.</p>
+  <p>The two methods are close relatives, and this is a small 2D example, not a benchmark. A different noise schedule or a more advanced diffusion sampler would narrow the gap.</p>
   <h2>Reading the numbers</h2>
-  <p><b>Match</b> compares the density of the dots with the drawing's: 100% would be identical. <b>On shape</b> is the share of dots that end on each colour. In Explore, the small squares show the match at guidance <code>w</code> = 0, 1, 2 and 5.</p>
-  <p><b>Loss</b> cannot be compared between the two, because each model answers a different question. Many different pairs of drawing and noise give the same mix, so some error is unavoidable. The dashed line is that lowest possible loss, worked out from the drawing itself.</p>
-  <h2>How general is this?</h2>
-  <p>The two methods are close relatives, and much of the gap at low step counts comes from the noise schedule and the sampler. <b>DDIM</b> narrows it here, and more advanced diffusion samplers narrow it further. This is a small 2D example, not a benchmark.</p>
-  <h2>The arrows in Explore</h2>
-  <p>Hover over either model to see its prediction at that spot in both: with no class, with your class, and guided. Diffusion's arrows point against the predicted noise. The open ring is where the model thinks that spot will end up.</p>
+  <p><b>Match</b> compares how densely the dots and the drawing fill each part of the square. We say a model draws well during training once it reaches 80%. The exact step changes each time you train. In 25 test runs across the five examples, flow matching got there first every time, and diffusion typically needed about twice as many steps (from 1.3 to 3.3 times). <b>On shape</b> counts the dots that land on each colour.</p>
+  <p><b>Error</b> is the training loss. Many combinations of drawing and noise put a dot in the same place, so no model can always tell which one it is looking at. We work out how much error that forces from the drawing itself, and mark it with the dashed line.</p>
+  <h2>Guidance, field and arrows</h2>
+  <p>In training we hide the colour 10% of the time. Guidance <code>w</code> then pushes a model from its colour-blind answer towards the colour you ask for: <code>none + w·(class − none)</code>. The small squares in Explore show <code>w</code> = 0, 1, 2 and 5.</p>
+  <p><b>Field</b> shows which way each model pushes a dot. Hover over either model to see its answer at that spot in both. The open ring marks where the model thinks that dot will end up.</p>
   <h2>Setup</h2>
-  <p>Each network has 3 layers of 64 units and is given sines and cosines of position and time. Each trains for 6,000 steps, shown slowly at first because the early steps change the most. Diffusion uses a linear noise schedule over 1,000 timesteps. Both samplers take their steps at the same moments, closer together near the end.</p>
+  <p>Each network has 3 layers of 64 units, receives sines and cosines of position and time, and trains for 6,000 steps. We show the early steps slowly because they change the most. Diffusion uses a linear noise schedule over 1,000 timesteps. Both methods take their drawing steps at the same moments, closer together near the end.</p>
   <h2>Shortcuts</h2>
   <p><kbd>←</kbd> <kbd>→</kbd> chapters · <kbd>1</kbd> <kbd>2</kbd> class · <kbd>E</kbd> eraser · <kbd>[</kbd> <kbd>]</kbd> brush · <kbd>Ctrl/⌘ Z</kbd> undo · <kbd>Space</kbd> play · <kbd>F</kbd> field</p>
 </dialog>

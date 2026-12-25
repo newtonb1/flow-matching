@@ -8,7 +8,7 @@
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --gap: 24px;
   /* one edge length drives the layout: three squares side by side */
-  --size: clamp(300px, min((100vw - 80px) / 3, (100vh - 278px) / 1.25), 500px);
+  --size: clamp(300px, min((100vw - 80px) / 3, (100vh - 312px) / 1.25), 500px);
 }
 * { box-sizing: border-box; }
 [hidden], .away { display: none !important; }
@@ -27,19 +27,18 @@ header > button { margin-left: auto; white-space: nowrap; }
 
 #story { display: flex; align-items: center; gap: 8px; min-height: 74px; padding: 8px 0 6px; }
 #story > div { margin-right: auto; padding-right: 20px; }
-#headline { margin: 0; font: 400 23px/1.25 var(--serif); }
-#lead { margin: 3px 0 0; font-size: 14px; color: var(--muted); }
+#headline { margin: 0; font: 400 26px/1.2 var(--serif); }
+#lead { margin: 4px 0 0; font-size: 15.5px; line-height: 1.4; color: var(--muted); }
 #story button { padding: 8px 16px; font-size: 14px; white-space: nowrap; }
 
 main { display: grid; grid-template-columns: repeat(3, var(--size)); column-gap: var(--gap); align-items: start;
-  grid-template-areas: "target flow diffusion" "target speed speed"; }
+  grid-template-areas: "target flow diffusion" "target takeaway takeaway" "target speed speed"; }
 #target { grid-area: target; } #flow { grid-area: flow; } #diffusion { grid-area: diffusion; } #speed { grid-area: speed; }
 section { min-width: 0; }
 
-.title { display: flex; align-items: center; gap: 2px; height: 32px; margin-bottom: 8px; white-space: nowrap; }
+.title { display: flex; align-items: center; gap: 2px; height: 36px; margin-bottom: 7px; white-space: nowrap; }
 h2, .k { margin: 0; font: 600 10.5px/1 system-ui, sans-serif; letter-spacing: .13em; text-transform: uppercase; color: var(--faint); }
-.title h2 { color: var(--bone); }
-.title .does { margin-left: 10px; color: var(--faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.title h2 { font: 400 24px/1 var(--serif); letter-spacing: 0; text-transform: none; color: var(--bone); }
 .title .tools { margin-left: auto; display: flex; align-items: center; }
 .sep { width: 1px; height: 16px; background: var(--line); margin: 0 6px; }
 
@@ -73,14 +72,12 @@ canvas.over { touch-action: pan-y; cursor: crosshair; }
 .overlay button { pointer-events: auto; }
 #stale { align-self: start; margin-top: 50px; padding: 4px 4px 4px 12px; }
 
-.caption { margin: 8px 0 0; min-height: 38px; color: var(--muted); }
+.caption { margin: 9px 0 0; min-height: 42px; font-size: 14.5px; line-height: 1.42; color: var(--muted); }
 .caption b { color: var(--bone); font-weight: 600; }
 .meters { display: flex; gap: 16px; margin-top: 7px; }
 .meter { position: relative; min-width: 0; flex: 1; }
 [data-chapter=explore] .meter:first-child { flex: 1.6; }
-[data-chapter=train] .meter canvas { height: 62px; }
-[data-chapter=teach] .meter canvas { height: 44px; }
-.recipe { float: right; color: var(--muted); }
+[data-chapter=train] .meter canvas { height: 46px; }
 .meter canvas { width: 100%; height: 28px; display: block; }
 .cap { display: block; font: 10.5px var(--mono); color: var(--faint); white-space: nowrap; overflow: hidden; }
 .cap b { font-weight: 400; color: var(--muted); }
@@ -100,15 +97,18 @@ canvas.over { touch-action: pan-y; cursor: crosshair; }
 #presets { gap: 0; margin-left: -7px; flex-wrap: wrap; }
 #presets button { padding: 4px 7px; }
 #steps { gap: 4px; margin-left: -9px; }
+#takeaway { grid-area: takeaway; margin: 10px 0 0; padding: 3px 0 3px 13px; border-left: 2px solid var(--bone); font: 400 18px/1.35 var(--serif); }
+#takeaway:empty { display: none; }
+[data-chapter=teach] #time { direction: rtl; }
 #speed { position: relative; margin-top: 10px; }
-#speedChart { width: 100%; height: 132px; display: block; }
+#speedChart { width: 100%; height: 122px; display: block; }
 #speed .tip { bottom: auto; top: 0; line-height: 1.5; white-space: pre; }
 .num { font: 13px var(--mono); min-width: 34px; text-align: right; white-space: nowrap; }
 .hint { color: var(--faint); white-space: nowrap; }
 #wHint { min-width: 86px; }
 #stepLabel { min-width: 76px; }
 #status { text-align: left; min-width: 118px; }
-.note { margin: 6px 0 0; color: var(--muted); }
+.note { margin: 7px 0 0; font-size: 13.5px; color: var(--muted); }
 [data-chapter=explore] .row { min-height: 30px; }
 
 input[type=range] { -webkit-appearance: none; appearance: none; background: transparent; margin: 0; height: 24px; width: 100%; min-width: 50px; cursor: pointer; }
@@ -136,42 +136,46 @@ dialog th { font-weight: 600; }
 dialog td { color: var(--muted); }
 dialog td:first-child { color: var(--faint); white-space: nowrap; }
 
+/* short laptop screens */
+@media (max-height: 820px) and (min-width: 1000px) {
+  #speedChart { height: 98px; }
+  #takeaway { margin-top: 5px; }
+}
 /* narrower windows: the drawing moves above the two models */
 @media (max-width: 999px) {
   :root { --gap: 16px; --size: calc((100vw - 48px) / 2); }
   .app { width: calc(100% - 32px); }
   header { flex-wrap: wrap; gap: 8px; }
   #chapters { order: 3; width: 100%; margin: 0; overflow-x: auto; }
-  main { grid-template-columns: var(--size) var(--size); grid-template-areas: "target target" "flow diffusion" "speed speed"; }
+  main { grid-template-columns: var(--size) var(--size); grid-template-areas: "target target" "flow diffusion" "takeaway takeaway" "speed speed"; }
   #target { display: grid; grid-template-columns: var(--size) minmax(0, 1fr); column-gap: var(--gap); margin-bottom: 14px; }
   #target .title { grid-column: 1 / -1; }
   .overlay { grid-column: 1 / 3; grid-row: 2; }
-  .does, #wHint { display: none; }
+  #wHint { display: none; }
 }
 @media (max-width: 699px) {
   :root { --size: calc(100vw - 32px); }
   #story { flex-wrap: wrap; }
   #story > div { width: 100%; padding: 0; }
-  #headline { font-size: 20px; }
+  #headline { font-size: 22px; }
+  #lead { font-size: 15px; }
   #nextBtn { margin-left: auto; }
   #chapters button { padding: 4px 8px; }
   #chapters button:not([aria-current]) span { display: none; }
-  main { grid-template-columns: var(--size); grid-template-areas: "target" "flow" "diffusion" "speed"; row-gap: 14px; }
+  main { grid-template-columns: var(--size); grid-template-areas: "target" "flow" "diffusion" "takeaway" "speed"; row-gap: 14px; }
   #target { display: block; margin-bottom: 0; }
   /* once training starts, the drawing also shows faintly behind each model */
   main:not([data-chapter=draw], [data-chapter=explore]) #target :is(.title, .stage) { display: none; }
-  main[data-chapter=speed] { grid-template-areas: "target" "speed" "flow" "diffusion"; }
+  main[data-chapter=speed] { grid-template-areas: "target" "takeaway" "speed" "flow" "diffusion"; }
   .overlay { grid-column: 1; grid-row: 2; }
   .row { grid-template-columns: 78px minmax(0, 1fr); }
   .k { letter-spacing: .06em; }
   .row > div { gap: 6px; }
   .caption { min-height: 0; }
   input[type=range] { min-width: 36px; }
-  .does { display: inline; }
 }
 @media (max-width: 380px) {
   .row { grid-template-columns: 62px minmax(0, 1fr); }
   .row > div { gap: 6px; flex-wrap: wrap; }
-  .does, .recipe { display: none; }
   .title button { padding: 4px 6px; }
 }

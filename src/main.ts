@@ -7,7 +7,7 @@ import { TOTAL_STEPS } from './math/trainer';
 import { WorkerPool } from './pool';
 import { SHAPES } from './shapes';
 import { beforeTraining, currentTarget, forgetTarget, hasDrawing, isStale, state, STEP_CHOICES, type Chapter } from './state';
-import { caption, CHAPTERS, NEXT, story } from './tour';
+import { caption, CHAPTERS, NEXT, story, takeaway } from './tour';
 import { blendRGB, clamp, LIT } from './ui/canvas';
 import { Easel, type Tool } from './ui/easel';
 import { Pane, startingNoise, type PaneEvents } from './ui/pane';
@@ -22,8 +22,8 @@ const REPLAY_SECONDS = 3.6;
 const kernel = await Kernel.load(await (await fetch(kernelUrl)).arrayBuffer());
 const pool = new WorkerPool();
 const events: PaneEvents = { progress: trainingProgressed, scored: refresh, chooseGuidance: setGuidance, redraw };
-const flow = new Pane('flow', 'Flow matching', 'predicts velocity', kernel, pool, events);
-const diffusion = new Pane('diffusion', 'Diffusion', 'predicts noise', kernel, pool, events);
+const flow = new Pane('flow', 'Flow matching', kernel, pool, events);
+const diffusion = new Pane('diffusion', 'Diffusion', kernel, pool, events);
 const panes = [flow, diffusion];
 const easel = new Easel($<HTMLCanvasElement>('draw'), $('brushRing'), drawingChanged);
 const speedChart = new SpeedChart($<HTMLCanvasElement>('speedChart'), $('speedTip'));
@@ -52,7 +52,7 @@ function enter(chapter: Chapter): void {
   document.querySelector('main')!.dataset.chapter = chapter;
   for (const el of document.querySelectorAll<HTMLElement>('[data-in]'))
     el.classList.toggle('away', !el.dataset.in!.split(' ').includes(chapter));
-  $('timeName').textContent = chapter === 'teach' ? 'Mix' : 'Sampling';
+  $('timeName').textContent = chapter === 'teach' ? 'Noise' : 'Progress';
   easel.enabled = chapter === 'draw' || chapter === 'explore';
   state.probe = null;
 
@@ -65,7 +65,7 @@ function enter(chapter: Chapter): void {
   else sample();
   for (const pane of panes) pane.drawStill();
   setProgress(chapter === 'draw' || beforeTraining() && chapter === 'train' ? 0 : 1);
-  if (!calmMotion && chapter === 'teach') play(0.7);
+  if (chapter === 'teach') { if (calmMotion) setProgress(ANSWER_AT); else play(0, ANSWER_AT); }
   if (!calmMotion && (chapter === 'generate' || chapter === 'speed')) play(1);
   if (chapter === 'speed') void measureSpeed();
   refreshThumbnails();
@@ -90,6 +90,7 @@ function refresh(): void {
   setText('headline', headline);
   setText('lead', lead);
   for (const pane of panes) pane.setCaption(caption(pane));
+  setText('takeaway', takeaway(flow, diffusion, speedChart.sweep ? verdict(speedChart.sweep) : ''));
   [...$('chapters').children].forEach((b, i) => {
     if (i === place()) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
     (b as HTMLButtonElement).disabled = !isOpen(CHAPTERS[i].id);
@@ -209,14 +210,14 @@ function verdict(sweep: Sweep): string {
   const ours = stepsToReach(bar, sweep.euler), theirs = stepsToReach(bar, sweep[sampler]);
   if (!ours || !theirs) return '';
   const ratio = theirs / ours, times = ratio >= 1.95 ? Math.round(ratio) : ratio.toFixed(1);
-  const compare = ratio > 1.05 ? `flow matching is about <b>${times}× faster</b> here` : ratio < 0.95 ? 'diffusion is faster here' : 'the two are level here';
-  return `To reach a match of ${Math.round(bar * 100)}%, flow matching needs <b>${ours} steps</b> and ${name} needs <b>${theirs}</b>, so ${compare}.`;
+  const compare = ratio > 1.05 ? `so flow matching runs about ${times}× faster` : ratio < 0.95 ? 'so diffusion runs faster here' : 'so neither runs faster here';
+  return `Flow matching draws it well (${Math.round(bar * 100)}% match) in ${ours} steps. Diffusion (${name}) needs ${theirs}, ${compare}.`;
 }
 
 function showSpeed(): void {
   speedChart.current = state.steps;
   speedChart.draw();
-  $('verdict').innerHTML = speedChart.sweep ? verdict(speedChart.sweep) : '';
+  refresh();
 }
 
 /* ---------------------------------------------------------------- sampling controls */
@@ -256,7 +257,7 @@ function showSettings(): void {
   press($('tPaths'), state.paths);
   press($('tField'), state.field);
   for (const pane of panes) pane.markGuidance();
-  if (state.chapter === 'speed') showSpeed();
+  if (state.chapter === 'speed') { speedChart.current = steps; speedChart.draw(); }
 }
 
 function settingChanged(): void {
@@ -269,7 +270,9 @@ function settingChanged(): void {
 
 /* ---------------------------------------------------------------- playback */
 const time = $<HTMLInputElement>('time');
-let playTo = 1;
+/** Where the lesson comes to rest: far enough from the drawing to need an answer, near enough to read it. */
+const ANSWER_AT = 0.68;
+let stops: number[] = [];                // where playback is heading, and where it goes after that
 
 function setPlaying(on: boolean): void {
   state.playing = on;
@@ -283,15 +286,16 @@ function showProgress(progress: number): void {
   redraw();
 }
 function setProgress(progress: number): void { setPlaying(false); showProgress(progress); }
-function play(to: number): void {
-  playTo = to;
-  if (to === 1 && state.progress >= 1) showProgress(0);
+function play(...to: number[]): void {
+  stops = to;
+  if (to[0] === 1 && state.progress >= 1) showProgress(0);
   setPlaying(true);
 }
 function togglePlay(): void {
   if (state.chapter === 'draw' || state.chapter === 'train') return;
   if (state.playing) setPlaying(false);
-  else play(state.chapter === 'teach' && state.progress > 0.5 ? 0 : 1);
+  else if (state.chapter === 'teach') { showProgress(1); play(0, ANSWER_AT); }
+  else play(1);
 }
 $('playBtn').onclick = togglePlay;
 time.oninput = () => setProgress(+time.value);
@@ -327,9 +331,10 @@ function frame(now: number): void {
   const seconds = clamp((now - last) / 1000, 0, 0.1);
   last = now;
   if (state.playing) {
-    const by = seconds / REPLAY_SECONDS, away = playTo - state.progress;
-    if (Math.abs(away) <= by) setPlaying(false);
-    showProgress(Math.abs(away) <= by ? playTo : state.progress + Math.sign(away) * by);
+    const by = seconds / REPLAY_SECONDS, away = stops[0] - state.progress;
+    const next = Math.abs(away) <= by ? stops.shift()! : state.progress + Math.sign(away) * by;
+    if (!stops.length) setPlaying(false);
+    showProgress(next);
   }
   for (const pane of panes) pane.frame(now, seconds);
   requestAnimationFrame(frame);

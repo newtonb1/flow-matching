@@ -3,7 +3,7 @@ import type { Kernel } from '../math/kernel';
 import { Network } from '../math/network';
 import { seededNormals } from '../math/random';
 import { PARTICLES } from '../math/sampler';
-import { blend, flowTime, timestep, TIMESTEPS, type Method, type Sampler } from '../math/schedule';
+import { alphaBar, blend, flowTime, timestep, TIMESTEPS, type Method, type Sampler } from '../math/schedule';
 import { TOTAL_STEPS, type Classes } from '../math/trainer';
 import type { FromWorker, Progress, ToWorker } from '../messages';
 import { newWorker, type WorkerPool } from '../pool';
@@ -25,6 +25,8 @@ const PREVIEW_MS = 120;                  // shortest time between previews while
 /** Both models start from exactly the same noise. */
 export const startingNoise = seededNormals(20240611, PARTICLES * 2);
 const noise = startingNoise;
+
+let knocks: Float32Array | undefined;
 
 /** A few particles whose whole paths are drawn boldly: those starting nearest to points on a circle. */
 const TRACERS = Array.from({ length: 5 }, (_, k) => {
@@ -62,6 +64,8 @@ export class Pane {
   match: number | null = null;
   /** The training step at which the match first passed PASS_MARK. */
   passedAt: number | null = null;
+  /** Distance a typical particle travels, as a multiple of going straight there. */
+  travel: number | null = null;
   loss = 0;
   /** The lowest loss this method could reach on the drawing. */
   floor: number | null = null;
@@ -93,14 +97,12 @@ export class Pane {
   private sampledAt = 0;
   private thumbnailRound = 0;
 
-  constructor(readonly method: Method, title: string, does: string, kernel: Kernel,
+  constructor(readonly method: Method, title: string, kernel: Kernel,
     private readonly pool: WorkerPool, private readonly events: PaneEvents) {
     const root = document.getElementById(method)!;
     root.append((document.getElementById('paneTemplate') as HTMLTemplateElement).content.cloneNode(true));
     this.find = selector => root.querySelector(selector)!;
     this.find('h2').textContent = title;
-    this.find('.does').textContent = does;
-    this.find('.recipe').textContent = method === 'flow' ? 't·drawing + (1−t)·noise' : '√ᾱ·drawing + √(1−ᾱ)·noise';
     this.tools = this.find('.tools');
     this.network = new Network(kernel, GRID * GRID);
 
@@ -138,7 +140,7 @@ export class Pane {
   /* ------------------------------------------------------------ training */
   train(data: Classes): void {
     this.step = this.loss = this.secondsLeft = 0;
-    this.floor = this.match = this.passedAt = null;
+    this.floor = this.match = this.passedAt = this.travel = null;
     this.curve = [];
     this.weights = null;
     this.epoch++;
@@ -169,18 +171,25 @@ export class Pane {
 
   /* ------------------------------------------------------------ lesson */
   /**
-   * Shows training examples instead of samples: each particle is a point of the drawing,
-   * travelling to its noise position along the route this method mixes them.
+   * Shows training examples instead of samples: particles that start on the drawing and leave it
+   * the way this method makes them. For flow matching, each slides straight to its random spot.
+   * For diffusion, each takes the random walk that defines the method: one small knock per timestep,
+   * gathered here into one per frame.
    */
   showLesson(): void {
     this.epoch++;
     const [a, b] = state.drawing, ofA = this.lessonA();
-    for (let f = 0; f <= FRAMES; f++) {
-      const [signal, spread] = blend(this.method, f / FRAMES);
+    for (let f = FRAMES; f >= 0; f--) {
+      const row = f * PARTICLES * 2, before = row + PARTICLES * 2, p = f / FRAMES;
+      const keep = f === FRAMES ? 1 : alphaBar[timestep(p)] / alphaBar[timestep((f + 1) / FRAMES)];
       for (let i = 0; i < PARTICLES; i++) {
-        const points = i < ofA ? a : b, j = (i * 7919) % (points.length / 2 || 1) * 2, out = (f * PARTICLES + i) * 2;
-        this.goal[out] = signal * (points[j] ?? 0) + spread * noise[i * 2];
-        this.goal[out + 1] = signal * (points[j + 1] ?? 0) + spread * noise[i * 2 + 1];
+        const points = i < ofA ? a : b, j = (i * 7919) % (points.length / 2 || 1) * 2;
+        for (let k = 0; k < 2; k++) {
+          const start = points[j + k] ?? 0, at = i * 2 + k;
+          this.goal[row + at] = f === FRAMES ? start
+            : this.method === 'flow' ? flowTime(p) * start + (1 - flowTime(p)) * noise[at]
+            : Math.sqrt(keep) * this.goal[before + at] + Math.sqrt(1 - keep) * (knocks ??= seededNormals(5, FRAMES * PARTICLES * 2))[row + at];
+        }
       }
     }
     this.glideUntil = performance.now() + GLIDE_MS;
@@ -221,6 +230,7 @@ export class Pane {
       this.goalMix = mix;
       this.glideUntil = performance.now() + GLIDE_MS;
       this.showScore(mix);
+      this.travel = this.measureTravel();
       if (this.passedAt === null && this.match !== null && this.match >= PASS_MARK) this.passedAt = step;
       this.events.scored();
     }
@@ -234,6 +244,17 @@ export class Pane {
       const from = low * count * 2, to = from + count * 2, out = (f * PARTICLES + offset) * 2;
       for (let k = 0; k < count * 2; k++) this.goal[out + k] = path[from + k] + (path[to + k] - path[from + k]) * along;
     }
+  }
+
+  private measureTravel(): number {
+    const { goal } = this, ratios: number[] = [];
+    for (let i = 0; i < 500; i++) {
+      const X = (f: number) => goal[(f * PARTICLES + i) * 2], Y = (f: number) => goal[(f * PARTICLES + i) * 2 + 1];
+      let travelled = 0;
+      for (let f = 0; f < FRAMES; f++) travelled += Math.hypot(X(f + 1) - X(f), Y(f + 1) - Y(f));
+      ratios.push(travelled / Math.max(0.05, Math.hypot(X(FRAMES) - X(0), Y(FRAMES) - Y(0))));
+    }
+    return ratios.sort((a, b) => a - b)[250];
   }
 
   /** The loss to quote: once training is over, the average of its last stretch rather than its last wobble. */
@@ -333,7 +354,7 @@ export class Pane {
   /** The baseline spans the whole of training, so the length of the line doubles as progress. */
   private drawLoss(): void {
     const { ctx, W, H, dpr } = clear(this.find('canvas.spark')), tip = this.find('.tip');
-    this.find('.lossCap').textContent = this.step ? `loss ${this.settledLoss.toFixed(2)}${this.floor === null ? '' : ` ┄ lowest possible ${this.floor.toFixed(2)}`}` : 'loss –';
+    this.find('.lossCap').textContent = this.step ? `error ${this.settledLoss.toFixed(2)}${this.floor === null ? '' : ` ┄ least possible ${this.floor.toFixed(2)}`}` : 'error –';
     ctx.fillStyle = `rgba(${BONE},0.16)`;
     ctx.fillRect(0, H - dpr, W, dpr);
     tip.hidden = true;
@@ -424,27 +445,30 @@ export class Pane {
     }
   }
 
-  /** For a few training examples: the route from noise to drawing, and the answer the model should give. */
+  /** For a few training examples: how each dot left the drawing and, at rest, the answer that sends it back. */
   private drawAnswers({ ctx, W, dpr }: Surface): void {
-    const [signal, spread] = blend(this.method, state.progress), flow = this.method === 'flow', bone = `rgb(${BONE})`;
+    const head = state.progress * FRAMES, low = Math.min(FRAMES - 1, Math.floor(head)), along = head - low;
+    const [signal] = blend(this.method, state.progress), bone = `rgb(${BONE})`;
+    ctx.lineJoin = ctx.lineCap = 'round';
     for (const i of TRACERS) {
       const X = (f: number) => toX(this.shown[(f * PARTICLES + i) * 2], W), Y = (f: number) => toY(this.shown[(f * PARTICLES + i) * 2 + 1], W);
-      ctx.strokeStyle = `rgba(${BONE},0.3)`;
-      ctx.lineWidth = 1.2 * dpr;
+      const x = X(low) + (X(low + 1) - X(low)) * along, y = Y(low) + (Y(low + 1) - Y(low)) * along;
+      ctx.strokeStyle = `rgba(${BONE},0.42)`;
+      ctx.lineWidth = 1.3 * dpr;
       ctx.beginPath();
-      for (let f = 0; f <= FRAMES; f++) ctx.lineTo(X(f), Y(f));
+      for (let f = FRAMES; f > low; f--) ctx.lineTo(X(f), Y(f));
+      ctx.lineTo(x, y);
       ctx.stroke();
-      ctx.beginPath(); ctx.arc(X(0), Y(0), 2.8 * dpr, 0, 6.2832); ctx.stroke();
-      ctx.fillStyle = `rgba(${BONE},0.6)`;
-      ctx.beginPath(); ctx.arc(X(FRAMES), Y(FRAMES), 2.4 * dpr, 0, 6.2832); ctx.fill();
-      const last = (FRAMES * PARTICLES + i) * 2, dx = this.shown[last], dy = this.shown[last + 1], ex = noise[i * 2], ey = noise[i * 2 + 1];
-      const x = toX(signal * dx + spread * ex, W), y = toY(signal * dy + spread * ey, W), unit = 0.36 * (toX(1, W) - toX(0, W));
-      const [ax, ay] = flow ? [dx - ex, dy - ey] : [ex, ey];     // velocity, or the noise that was added
-      arrow(ctx, x, y, x + ax * unit, y - ay * unit, bone, 2.2 * dpr, 9 * dpr);
+      ctx.beginPath(); ctx.arc(X(FRAMES), Y(FRAMES), 3 * dpr, 0, 6.2832); ctx.stroke();     // open circle: where it began
+      if (!state.playing && state.progress < 0.98) {
+        // Flow matching points along the line to the drawing. Diffusion subtracts all the noise so far, which
+        // lands on the drawn point, pulled slightly to the centre by the way diffusion scales its input.
+        const last = (FRAMES * PARTICLES + i) * 2, scale = this.method === 'flow' ? 1 : signal;
+        arrow(ctx, x, y, toX(scale * this.shown[last], W), toY(scale * this.shown[last + 1], W), bone, 2.4 * dpr, 10 * dpr);
+      }
       ctx.fillStyle = bone;
       ctx.strokeStyle = WELL;
-      ctx.lineWidth = 1.3 * dpr;
-      ctx.beginPath(); ctx.arc(x, y, 3.6 * dpr, 0, 6.2832); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, y, 4 * dpr, 0, 6.2832); ctx.fill(); ctx.stroke();
     }
   }
 
