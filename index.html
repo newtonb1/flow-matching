@@ -1,0 +1,1782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flow Matching Lab</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23262624'/%3E%3Cpath d='M7 23C14 23 11 9 25 9' fill='none' stroke='%23e3dac9' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='7' cy='23' r='3' fill='%235b8fc7'/%3E%3Ccircle cx='25' cy='9' r='3' fill='%23c98a2e'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #262624; --well: #1d1d1c;
+    --bone: #e3dac9; --muted: #a8a294; --faint: #827d73;
+    --line: #e3dac91c; --line-2: #e3dac940;
+    --a: #c98a2e; --b: #5b8fc7;
+    --serif: ui-serif, "New York", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --gap: 24px;
+    /* one edge length drives the layout: three squares side by side */
+    --size: clamp(300px, min((100vw - 80px) / 3, (100vh - 292px) / 1.25), 500px);
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--bone);
+    font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  .app { width: calc(var(--size) * 3 + var(--gap) * 2); max-width: calc(100% - 32px); margin: 0 auto; padding-bottom: 18px; }
+
+  header { display: flex; align-items: baseline; gap: 16px; padding: 16px 0 12px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+  h1 { margin: 0; font: 400 23px/1 var(--serif); white-space: nowrap; }
+  header p { margin: 0; color: var(--faint); }
+  header button { margin-left: auto; white-space: nowrap; }
+
+  main { display: grid; grid-template-columns: repeat(3, var(--size)); column-gap: var(--gap); align-items: start;
+    grid-template-areas: "target flow ddpm" "target controls controls"; }
+  #target { grid-area: target; } #flow { grid-area: flow; } #ddpm { grid-area: ddpm; } #controls { grid-area: controls; }
+  section { min-width: 0; }
+
+  .title { display: flex; align-items: center; gap: 2px; height: 32px; margin-bottom: 8px; white-space: nowrap; }
+  h2, .k { margin: 0; font: 600 10.5px/1 system-ui, sans-serif; letter-spacing: .13em; text-transform: uppercase; color: var(--faint); }
+  .title h2 { color: var(--bone); }
+  .title .does { margin-left: 10px; color: var(--faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+  .title .tools { margin-left: auto; display: flex; align-items: center; }
+  .sep { width: 1px; height: 16px; background: var(--line); margin: 0 6px; }
+
+  button { font: inherit; color: var(--muted); background: none; border: 1px solid transparent; border-radius: 5px;
+    padding: 4px 9px; cursor: pointer; transition: color .15s, border-color .15s, background .15s; }
+  button:hover:not(:disabled) { color: var(--bone); }
+  button:disabled { opacity: .35; cursor: default; }
+  button[aria-pressed="true"] { color: var(--bone); border-color: var(--line-2); }
+  button:focus-visible, input:focus-visible { outline: 1px solid var(--bone); outline-offset: 2px; }
+  .solid { background: var(--bone); color: var(--well); font-weight: 600; white-space: nowrap; }
+  .solid:hover:not(:disabled) { color: var(--well); background: #f2ebdd; }
+  .outline { border-color: var(--line-2); color: var(--bone); }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+  .dot.a { background: var(--a); } .dot.b { background: var(--b); }
+  svg.ico { width: 15px; height: 15px; display: block; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+  .stage { position: relative; width: var(--size); height: var(--size); background: var(--well);
+    border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #draw { cursor: none; touch-action: none; }
+  canvas.over { touch-action: pan-y; cursor: crosshair; }
+  #brushRing { position: absolute; border: 1px solid #e3dac9b0; border-radius: 50%; pointer-events: none; transform: translate(-50%, -50%); display: none; }
+  .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; text-align: center; pointer-events: none; color: var(--muted); }
+  .readout { position: absolute; left: 11px; bottom: 8px; display: flex; gap: 11px; pointer-events: none; white-space: nowrap;
+    font: 12px var(--mono); color: var(--bone); text-shadow: 0 0 6px var(--well), 0 0 6px var(--well); }
+  .readout .dim { color: var(--muted); }
+
+  /* one prompt and one notice, laid over both model views */
+  .overlay { grid-column: 2 / 4; grid-row: 1; z-index: 3; justify-self: center; pointer-events: none;
+    display: flex; align-items: center; gap: 14px; background: #1d1d1cf0; border: 1px solid var(--line-2); border-radius: 8px; }
+  .overlay button { pointer-events: auto; }
+  #prompt { align-self: start; margin-top: calc(40px + var(--size) / 2 - 24px); padding: 8px 8px 8px 18px; }
+  #stale { align-self: start; margin-top: 50px; padding: 4px 4px 4px 12px; }
+
+  .meters { display: grid; grid-template-columns: minmax(0, 1fr) 38%; gap: 16px; margin-top: 7px; }
+  .meter { position: relative; min-width: 0; }
+  .meter canvas { width: 100%; height: 28px; display: block; }
+  .cap { display: block; font: 10.5px var(--mono); color: var(--faint); white-space: nowrap; overflow: hidden; }
+  .cap b { font-weight: 400; color: var(--muted); }
+  .tip { position: absolute; bottom: 46px; left: 0; pointer-events: none; background: var(--well); border: 1px solid var(--line-2);
+    border-radius: 5px; padding: 3px 8px; font: 11px var(--mono); white-space: nowrap; z-index: 2; }
+
+  .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+  .tile { padding: 0; display: flex; flex-direction: column; gap: 2px; border: 0 !important; border-radius: 0; min-width: 0; }
+  .tile canvas { width: 100%; aspect-ratio: 1; display: block; background: var(--well); border: 1px solid var(--line); border-radius: 4px; }
+  .tile[aria-pressed="true"] canvas { border-color: var(--bone); }
+  .tile span { display: flex; justify-content: space-between; gap: 4px; font: 11px var(--mono); white-space: nowrap; }
+  .tile i { font-style: normal; color: var(--faint); }
+
+  .rows { margin-top: 8px; }
+  .row { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; min-height: 34px; }
+  .row > div { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  #presets { gap: 0; margin-left: -7px; flex-wrap: wrap; }
+  #presets button { padding: 4px 7px; }
+  #controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--gap); margin-top: 10px; padding-top: 4px; border-top: 1px solid var(--line); }
+  .num { font: 13px var(--mono); min-width: 34px; text-align: right; white-space: nowrap; }
+  .hint { color: var(--faint); white-space: nowrap; }
+  #wHint { min-width: 86px; }
+  #stepLabel { min-width: 76px; }
+  .footnote { margin: 10px 0 0; font-size: 12px; color: var(--faint); }
+
+  input[type=range] { -webkit-appearance: none; appearance: none; background: transparent; margin: 0; height: 24px; width: 100%; min-width: 50px; cursor: pointer; }
+  input[type=range]::-webkit-slider-runnable-track { height: 2px; background: var(--track, var(--line-2)); }
+  input[type=range]::-moz-range-track { height: 2px; background: var(--track, var(--line-2)); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 13px; height: 13px; border-radius: 50%;
+    background: var(--bone); margin-top: -5.5px; box-shadow: 0 0 0 3px var(--bg); }
+  input[type=range]::-moz-range-thumb { width: 13px; height: 13px; border: 0; border-radius: 50%; background: var(--bone); box-shadow: 0 0 0 3px var(--bg); }
+  #mix { --track: linear-gradient(90deg, var(--a), var(--b)); }
+  #brush { max-width: 110px; }
+
+  dialog { width: min(660px, calc(100vw - 28px)); max-height: calc(100vh - 40px); background: var(--bg); color: var(--bone);
+    border: 1px solid var(--line-2); border-radius: 8px; padding: 22px 26px; }
+  dialog::backdrop { background: #121211c8; }
+  dialog .head { display: flex; align-items: center; }
+  dialog .head h1 { margin-right: auto; font-size: 20px; }
+  dialog h2 { margin: 18px 0 6px; }
+  dialog p { margin: 6px 0; color: var(--muted); }
+  dialog b { color: var(--bone); font-weight: 600; }
+  dialog code, dialog kbd { font: 12px var(--mono); color: var(--bone); }
+  dialog kbd { border: 1px solid var(--line-2); border-radius: 4px; padding: 0 5px; }
+  dialog table { border-collapse: collapse; width: 100%; margin-top: 12px; }
+  dialog th, dialog td { text-align: left; vertical-align: top; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); }
+  dialog th { font-weight: 600; }
+  dialog td { color: var(--muted); }
+  dialog td:first-child { color: var(--faint); white-space: nowrap; }
+
+  /* narrower windows: the drawing moves above the two models */
+  @media (max-width: 999px) {
+    :root { --gap: 16px; --size: calc((100vw - 48px) / 2); }
+    .app { width: calc(100% - 32px); }
+    main { grid-template-columns: var(--size) var(--size); grid-template-areas: "target target" "flow ddpm" "controls controls"; }
+    #target { display: grid; grid-template-columns: var(--size) minmax(0, 1fr); column-gap: var(--gap); margin-bottom: 18px; }
+    #target .title { grid-column: 1 / -1; }
+    .overlay { grid-column: 1 / 3; grid-row: 2; }
+    header p, .does, #wHint { display: none; }
+  }
+  @media (max-width: 699px) {
+    :root { --size: calc(100vw - 32px); }
+    main { grid-template-columns: var(--size); grid-template-areas: "target" "controls" "flow" "ddpm"; row-gap: 14px; }
+    #target { display: block; margin-bottom: 0; }
+    #controls { grid-template-columns: minmax(0, 1fr); margin-top: 0; }
+    .overlay { grid-column: 1; grid-row: 3; }
+    .row { grid-template-columns: 78px minmax(0, 1fr); }
+    .row > div { gap: 6px; }
+    input[type=range] { min-width: 36px; }
+    .does { display: inline; }
+  }
+  @media (max-width: 380px) {
+    .row { grid-template-columns: 62px minmax(0, 1fr); }
+    .row > div { gap: 6px; flex-wrap: wrap; }
+    .does { display: none; }
+    .title button { padding: 4px 6px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+<header>
+  <h1>Flow Matching Lab</h1>
+  <p>Flow matching and diffusion, trained side by side on your drawing.</p>
+  <button id="helpBtn" class="outline">How it works</button>
+</header>
+
+<main>
+  <section id="target">
+    <div class="title">
+      <h2>Target</h2>
+      <div class="tools">
+        <div id="tools" role="group" aria-label="Drawing tool">
+          <button data-tool="0" aria-pressed="true" title="Paint class A (1)"><span class="dot a"></span>A</button>
+          <button data-tool="1" aria-pressed="false" title="Paint class B (2)"><span class="dot b"></span>B</button>
+          <button data-tool="erase" aria-pressed="false" title="Eraser (E)">Erase</button>
+        </div>
+        <span class="sep"></span>
+        <button id="undoBtn" title="Undo (Ctrl+Z)" aria-label="Undo"><svg class="ico" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+      </div>
+    </div>
+    <div class="stage">
+      <canvas id="draw" aria-label="Drawing canvas for target points"></canvas>
+      <div id="brushRing"></div>
+      <div class="empty" id="drawEmpty" hidden>Drag to paint, or pick an example below.</div>
+    </div>
+    <div class="rows">
+      <div class="row"><span class="k">Examples</span><div id="presets"></div></div>
+      <div class="row"><span class="k">Brush</span><div>
+        <input id="brush" type="range" min="0.01" max="0.12" step="0.002" value="0.026" aria-label="Brush size">
+        <span class="hint" style="margin-left:auto">Clear</span>
+        <span style="display:flex">
+          <button id="clearA" title="Clear class A" aria-label="Clear class A"><span class="dot a" style="margin:0"></span></button>
+          <button id="clearB" title="Clear class B" aria-label="Clear class B"><span class="dot b" style="margin:0"></span></button>
+          <button id="clearBtn" title="Clear everything">All</button>
+        </span>
+      </div></div>
+      <div class="row"><span class="k">Train</span><div>
+        <button id="trainBtn" class="solid">Train both</button>
+        <button id="restartBtn" hidden title="Start over with the current drawing">Restart</button>
+        <span class="hint" id="status" role="status"></span>
+      </div></div>
+      <p class="footnote" id="footnote"></p>
+    </div>
+  </section>
+
+  <section id="flow" aria-label="Flow matching"></section>
+  <section id="ddpm" aria-label="Diffusion"></section>
+
+  <section id="controls" class="rows">
+    <div class="row"><span class="k">Sampling</span><div>
+      <button id="playBtn" title="Replay sampling from noise (Space)" aria-label="Play sampling" style="margin-left:-9px"><svg class="ico" viewBox="0 0 24 24"><path id="playIcon" d="M7 5v14l11-7z"/></svg></button>
+      <input id="time" type="range" min="0" max="1" step="0.001" value="1" aria-label="Sampling progress, from noise to data">
+      <span class="num" id="stepLabel"></span>
+      <span style="display:flex; gap:4px">
+        <button id="tPaths" aria-pressed="true" title="Show particle paths">Paths</button>
+        <button id="tField" aria-pressed="false" title="Show the direction field (F)">Field</button>
+      </span>
+    </div></div>
+    <div class="row"><span class="k">Steps</span><div>
+      <input id="steps" type="range" min="0" max="4" step="1" value="4" aria-label="Number of sampling steps">
+      <span class="num" id="stepsVal">50</span>
+    </div></div>
+    <div class="row"><span class="k">Guidance</span><div>
+      <input id="w" type="range" min="0" max="5" step="0.1" value="1" aria-label="Guidance weight w">
+      <span class="hint" id="wHint"></span>
+      <span class="num" id="wVal">1.0</span>
+    </div></div>
+    <div class="row"><span class="k">Class</span><div>
+      <input id="mix" type="range" min="0" max="1" step="0.01" value="0" aria-label="Class, from A to B">
+      <span class="num" id="mixVal">A</span>
+    </div></div>
+  </section>
+
+  <div class="overlay" id="prompt"><span id="promptText"></span><button class="solid" id="ctaBtn">Train both</button></div>
+  <div class="overlay" id="stale" hidden><span>Drawing changed since training</span><button id="staleBtn" class="outline">Retrain</button></div>
+</main>
+</div>
+
+<template id="paneTemplate">
+  <div class="title"><h2></h2><span class="does"></span><div class="tools"></div></div>
+  <div class="stage">
+    <canvas class="under"></canvas>
+    <canvas class="gl"></canvas>
+    <canvas class="over" aria-label="Sampled particles. Hover to compare the two models at a point."></canvas>
+    <div class="readout" hidden title="Share of particles ending on each drawing, and how closely their density matches it">
+      <span class="readA"><span class="dot a"></span><span class="onA"></span></span>
+      <span class="readB"><span class="dot b"></span><span class="onB"></span></span>
+      <span class="dim">on shape</span>
+      <span class="match"></span>
+    </div>
+  </div>
+  <div class="meters">
+    <div class="meter">
+      <canvas class="spark" aria-label="Training loss"></canvas>
+      <span class="cap lossCap">loss –</span>
+      <div class="tip" hidden></div>
+    </div>
+    <div class="meter" title="How much of each particle is signal (solid) and noise (dashed) over the sampling run">
+      <canvas class="sched" aria-label="Signal and noise over the sampling run"></canvas>
+      <span class="cap"><b>— signal</b> ┄ noise</span>
+    </div>
+  </div>
+  <div class="tiles"></div>
+</template>
+
+<dialog id="help">
+  <div class="head"><h1>How it works</h1><button id="helpClose" class="outline">Close</button></div>
+  <p>Paint two classes of points. Two tiny networks of the same shape learn to turn the same random noise into your drawing, by two different routes.</p>
+  <table>
+    <tr><th></th><th>Flow matching</th><th>Diffusion (DDPM)</th></tr>
+    <tr><td>Training input</td><td><code>t·data + (1−t)·noise</code></td><td><code>√ᾱ·data + √(1−ᾱ)·noise</code></td></tr>
+    <tr><td>Learns</td><td>the velocity, <code>data − noise</code></td><td>the noise that was added</td></tr>
+    <tr><td>Sampling</td><td>follows the velocity, with no randomness</td><td>removes predicted noise, then adds a little fresh noise</td></tr>
+  </table>
+  <p><b>DDIM</b> samples the same trained diffusion model without the fresh noise.</p>
+  <h2>Guidance</h2>
+  <p>The class is hidden 10% of the time in training. Both models are then guided the same way, <code>null + w·(class − null)</code>. <code>w = 0</code> ignores the class, <code>1</code> is ordinary conditional sampling, and higher values extrapolate.</p>
+  <h2>Reading it</h2>
+  <p><b>On shape</b> is the share of particles ending on each drawing. <b>Match</b> compares their density with the drawing's. The small squares show match at <code>w</code> = 0, 1, 2 and 5. The two loss curves measure different things, so compare their shapes, not their values.</p>
+  <h2>Things to try</h2>
+  <p>Set <b>Steps</b> to 6 and press play. Switch diffusion to <b>DDIM</b>. Hover over either model: both show arrows at the same point for no class, your class, and guided. Diffusion's arrows point against the predicted noise. The open ring is each model's guess of where that point will end up.</p>
+  <h2>Setup</h2>
+  <p>Each network has 3 layers of 64 units and is given sines and cosines of position and time. Each trains for 6,000 steps. Diffusion uses a linear noise schedule over 1,000 timesteps. Both samplers take their steps at the same moments, closer together near the end.</p>
+  <h2>Shortcuts</h2>
+  <p><kbd>1</kbd> <kbd>2</kbd> class · <kbd>E</kbd> eraser · <kbd>[</kbd> <kbd>]</kbd> brush · <kbd>Ctrl/⌘ Z</kbd> undo · <kbd>T</kbd> train · <kbd>Space</kbd> play · <kbd>F</kbd> field</p>
+</dialog>
+
+<!-- ============ Core math: shared by the page and its Web Workers ============ -->
+<script id="core">
+'use strict';
+const BATCH = 256, TOTAL_STEPS = 6000, P_NULL = 0.1;
+const HIDDEN = [64, 64, 64], FREQS = 4, T_FREQS = 3, LR = 1e-2, EMA = 0.995;
+const PARTICLES = 2000, MAX_SAMPLE_STEPS = 50;
+
+// DDPM's linear beta schedule over 1000 timesteps. ALPHA_BAR[k] is the share of signal variance left after k steps.
+const DIFFUSION_T = 1000;
+const ALPHA_BAR = (() => {
+  const a = new Float64Array(DIFFUSION_T + 1);
+  a[0] = 1;
+  for (let k = 1; k <= DIFFUSION_T; k++) a[k] = a[k - 1] * (1 - (1e-4 + (0.02 - 1e-4) * (k - 1) / (DIFFUSION_T - 1)));
+  return a;
+})();
+
+// Both methods use this same network. Input row: [x, y, t, Fourier features of x, y, t, c0, c1, cnull]
+function makeNet() {
+  const nIn = 3 + 4 * FREQS + 2 * T_FREQS + 3;
+  const dims = [nIn, ...HIDDEN, 2];
+  const layers = [];
+  let size = 0;
+  for (let l = 0; l < dims.length - 1; l++) {
+    const i = dims[l], o = dims[l + 1];
+    layers.push({ nIn: i, nOut: o, w: size, b: size + i * o });
+    size += i * o + o;
+  }
+  return { nIn, dims, layers, size };
+}
+
+function randn() {
+  return Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+}
+
+// Reproducible standard normals (mulberry32 + Box-Muller).
+function seededNormals(seed, count) {
+  const rand = () => {
+    seed = seed + 0x6D2B79F5 | 0;
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+  return Float32Array.from({ length: count }, () =>
+    Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand()));
+}
+
+function initParams(net) {
+  const p = new Float32Array(net.size);
+  for (const L of net.layers)
+    for (let i = 0; i < L.nIn * L.nOut; i++) p[L.w + i] = randn() * Math.sqrt(2 / L.nIn);
+  return p;
+}
+
+// Writes everything except the class slots. Higher frequencies come from the double-angle identities.
+function encode(net, X, o, x, y, t) {
+  X[o] = x; X[o + 1] = y; X[o + 2] = t;
+  let k = o + 3;
+  let sx = Math.sin(x * Math.PI / 2), cx = Math.cos(x * Math.PI / 2);
+  let sy = Math.sin(y * Math.PI / 2), cy = Math.cos(y * Math.PI / 2);
+  for (let f = 0; f < FREQS; f++) {
+    X[k++] = sx; X[k++] = sy; X[k++] = cx; X[k++] = cy;
+    const nx = 2 * sx * cx, ny = 2 * sy * cy;
+    cx = 1 - 2 * sx * sx; cy = 1 - 2 * sy * sy; sx = nx; sy = ny;
+  }
+  let st = Math.sin(t * Math.PI), ct = Math.cos(t * Math.PI);
+  for (let f = 0; f < T_FREQS; f++) {
+    X[k++] = st; X[k++] = ct;
+    const n = 2 * st * ct;
+    ct = 1 - 2 * st * st; st = n;
+  }
+}
+
+function setClass(net, X, o, c0, c1, cnull) {
+  const k = o + net.nIn - 3;
+  X[k] = c0; X[k + 1] = c1; X[k + 2] = cnull;
+}
+
+// out = inp · Wᵀ + b for n rows. Four outputs at a time share each input load.
+function affine(P, L, inp, out, n) {
+  const { nIn, nOut, w, b } = L;
+  for (let i = 0; i < n; i++) {
+    const io = i * nIn, oo = i * nOut;
+    let j = 0;
+    for (; j + 4 <= nOut; j += 4) {
+      const w0 = w + j * nIn, w1 = w0 + nIn, w2 = w1 + nIn, w3 = w2 + nIn;
+      let s0 = P[b + j], s1 = P[b + j + 1], s2 = P[b + j + 2], s3 = P[b + j + 3];
+      for (let k = 0; k < nIn; k++) {
+        const a = inp[io + k];
+        s0 += P[w0 + k] * a; s1 += P[w1 + k] * a; s2 += P[w2 + k] * a; s3 += P[w3 + k] * a;
+      }
+      out[oo + j] = s0; out[oo + j + 1] = s1; out[oo + j + 2] = s2; out[oo + j + 3] = s3;
+    }
+    for (; j < nOut; j++) {
+      const w0 = w + j * nIn;
+      let s = P[b + j];
+      for (let k = 0; k < nIn; k++) s += P[w0 + k] * inp[io + k];
+      out[oo + j] = s;
+    }
+  }
+}
+
+// Adds weight and bias gradients into G and, if dIn is given, writes the gradient w.r.t. the input.
+function affineBack(P, G, L, inp, dOut, dIn, n) {
+  const { nIn, nOut, w, b } = L;
+  if (dIn) dIn.fill(0);
+  for (let i = 0; i < n; i++) {
+    const io = i * nIn, oo = i * nOut;
+    let j = 0;
+    for (; j + 4 <= nOut; j += 4) {
+      const w0 = w + j * nIn, w1 = w0 + nIn, w2 = w1 + nIn, w3 = w2 + nIn;
+      const d0 = dOut[oo + j], d1 = dOut[oo + j + 1], d2 = dOut[oo + j + 2], d3 = dOut[oo + j + 3];
+      G[b + j] += d0; G[b + j + 1] += d1; G[b + j + 2] += d2; G[b + j + 3] += d3;
+      for (let k = 0; k < nIn; k++) {
+        const a = inp[io + k];
+        G[w0 + k] += d0 * a; G[w1 + k] += d1 * a; G[w2 + k] += d2 * a; G[w3 + k] += d3 * a;
+      }
+      if (dIn) for (let k = 0; k < nIn; k++)
+        dIn[io + k] += d0 * P[w0 + k] + d1 * P[w1 + k] + d2 * P[w2 + k] + d3 * P[w3 + k];
+    }
+    for (; j < nOut; j++) {
+      const w0 = w + j * nIn, d = dOut[oo + j];
+      G[b + j] += d;
+      for (let k = 0; k < nIn; k++) {
+        G[w0 + k] += d * inp[io + k];
+        if (dIn) dIn[io + k] += d * P[w0 + k];
+      }
+    }
+  }
+}
+
+// SiLU in place; when training, also records its derivative.
+function activate(h, d, len) {
+  for (let i = 0; i < len; i++) {
+    const z = h[i], s = 1 / (1 + Math.exp(-z));
+    h[i] = z * s;
+    if (d) d[i] = s * (1 + z * (1 - s));
+  }
+}
+
+function makeWorkspace(net, n) {
+  return {
+    a: net.dims.map(d => new Float32Array(n * d)),
+    d: net.dims.slice(1, -1).map(d => new Float32Array(n * d)),
+    g: net.dims.map(d => new Float32Array(n * d)),
+  };
+}
+
+// Input is read from ws.a[0]; returns the n × 2 output array.
+function forward(net, P, ws, n, training) {
+  const L = net.layers;
+  for (let l = 0; l < L.length; l++) {
+    affine(P, L[l], ws.a[l], ws.a[l + 1], n);
+    if (l < L.length - 1) activate(ws.a[l + 1], training ? ws.d[l] : null, n * L[l].nOut);
+  }
+  return ws.a[L.length];
+}
+
+// kind is 'flow' (conditional flow matching) or 'ddpm' (noise prediction). Only the training pair differs.
+class Trainer {
+  constructor(kind, data) {
+    const net = makeNet();
+    this.kind = kind;
+    this.net = net;
+    this.data = data;                                  // one Float32Array of x,y pairs per class
+    this.classes = [0, 1].filter(c => data[c].length);
+    this.p = initParams(net);
+    this.avg = this.p.slice();
+    this.grad = new Float32Array(net.size);
+    this.m = new Float32Array(net.size);
+    this.v = new Float32Array(net.size);
+    this.ws = makeWorkspace(net, BATCH);
+    this.target = new Float32Array(BATCH * 2);
+    this.steps = 0;
+  }
+
+  // Fills the input batch and regression targets.
+  batch() {
+    const { net, ws, target, classes } = this;
+    const X = ws.a[0], nIn = net.nIn, flow = this.kind === 'flow';
+    for (let i = 0; i < BATCH; i++) {
+      const c = classes[Math.random() * classes.length | 0];
+      const data = this.data[c];
+      const j = (Math.random() * (data.length / 2) | 0) * 2;
+      const x = data[j], y = data[j + 1];             // a drawn point
+      const ex = randn(), ey = randn();               // a noise point
+      if (flow) {
+        // straight line from noise (t = 0) to data (t = 1); learn the velocity along it
+        const t = Math.random();
+        encode(net, X, i * nIn, t * x + (1 - t) * ex, t * y + (1 - t) * ey, t);
+        target[i * 2] = x - ex;
+        target[i * 2 + 1] = y - ey;
+      } else {
+        // noise the data by k diffusion steps; learn which noise was added
+        const k = 1 + (Math.random() * DIFFUSION_T | 0);
+        const a = Math.sqrt(ALPHA_BAR[k]), s = Math.sqrt(1 - ALPHA_BAR[k]);
+        encode(net, X, i * nIn, a * x + s * ex, a * y + s * ey, k / DIFFUSION_T);
+        target[i * 2] = ex;
+        target[i * 2 + 1] = ey;
+      }
+      const slot = Math.random() < P_NULL ? 2 : c;
+      setClass(net, X, i * nIn, +(slot === 0), +(slot === 1), +(slot === 2));
+    }
+  }
+
+  // One minibatch followed by an Adam update. Returns the loss.
+  step() {
+    const { net, ws, target } = this;
+    this.batch();
+    const out = forward(net, this.p, ws, BATCH, true);
+    const dOut = ws.g[net.layers.length];
+    let loss = 0;
+    for (let i = 0; i < BATCH * 2; i++) {
+      const e = out[i] - target[i];
+      loss += e * e;
+      dOut[i] = e / BATCH;                             // d/dy of mean over batch and both outputs
+    }
+
+    const G = this.grad;
+    G.fill(0);
+    for (let l = net.layers.length - 1; l >= 0; l--) {
+      const dIn = l > 0 ? ws.g[l] : null;
+      affineBack(this.p, G, net.layers[l], ws.a[l], ws.g[l + 1], dIn, BATCH);
+      if (dIn) {
+        const d = ws.d[l - 1];
+        for (let i = 0; i < d.length; i++) dIn[i] *= d[i];
+      }
+    }
+
+    const lr = LR * 0.5 * (1 + Math.cos(Math.PI * this.steps / TOTAL_STEPS));
+    const step = ++this.steps;
+    const c1 = 1 - Math.pow(0.9, step), c2 = 1 - Math.pow(0.999, step);
+    const { p, m, v, avg } = this;
+    const keep = Math.min(EMA, step / (step + 9));     // shorter average while young
+    for (let i = 0; i < net.size; i++) {
+      m[i] = 0.9 * m[i] + 0.1 * G[i];
+      v[i] = 0.999 * v[i] + 0.001 * G[i] * G[i];
+      p[i] -= lr * (m[i] / c1) / (Math.sqrt(v[i] / c2) + 1e-8);
+      avg[i] = keep * avg[i] + (1 - keep) * p[i];
+    }
+    return loss / (BATCH * 2);
+  }
+
+  weights() { return this.avg.slice(); }
+}
+
+// Both methods take their sampling steps at the same moments, bunched towards the end, where detail forms.
+// p is the fraction of steps done; remaining(p) is 1 at pure noise and 0 at data.
+const remaining = p => Math.pow(1 - p, 1.5);
+const flowTime = p => 1 - remaining(p);
+const timestep = p => Math.round(DIFFUSION_T * remaining(p));
+
+// Fresh noise injected by stochastic DDPM sampling, fixed per (step, particle) so that redraws are stable.
+let ancestral = null;
+
+/*
+ * Runs a sampler from noise to data. Returns positions after every step: (steps+1) × n × 2.
+ * sampler: 'euler' for flow matching; 'ddpm' (stochastic) or 'ddim' (deterministic) for diffusion.
+ * Guidance is the same everywhere: out = null + w · (class − null).
+ */
+function sample(P, { noise, offset = 0, w, mix, steps, sampler }) {
+  const net = makeNet();
+  const n = noise.length / 2, nIn = net.nIn;
+  const traj = new Float32Array((steps + 1) * n * 2);
+  traj.set(noise);
+  const ws = makeWorkspace(net, BATCH), X = ws.a[0];
+  const cond = new Float32Array(BATCH * 2), out = new Float32Array(BATCH * 2);
+  if (sampler === 'ddpm') ancestral ||= seededNormals(77, MAX_SAMPLE_STEPS * PARTICLES * 2);
+  for (let s = 0; s < steps; s++) {
+    const k = timestep(s / steps);
+    const t = sampler === 'euler' ? flowTime(s / steps) : k / DIFFUSION_T;
+    for (let start = 0; start < n; start += BATCH) {
+      const m = Math.min(BATCH, n - start);
+      const cur = (s * n + start) * 2, next = cur + n * 2;
+      for (let i = 0; i < m; i++) {
+        encode(net, X, i * nIn, traj[cur + i * 2], traj[cur + i * 2 + 1], t);
+        setClass(net, X, i * nIn, 1 - mix, mix, 0);
+      }
+      // At w = 0 or w = 1 one branch drops out of the formula, so skip evaluating it.
+      if (w !== 0) cond.set(forward(net, P, ws, m).subarray(0, m * 2));
+      if (w !== 1) {
+        for (let i = 0; i < m; i++) setClass(net, X, i * nIn, 0, 0, 1);
+        const uncond = forward(net, P, ws, m);
+        if (w === 0) out.set(uncond.subarray(0, m * 2));
+        else for (let j = 0; j < m * 2; j++) out[j] = uncond[j] + w * (cond[j] - uncond[j]);
+      } else out.set(cond.subarray(0, m * 2));
+
+      if (sampler === 'euler') {
+        const dt = flowTime((s + 1) / steps) - flowTime(s / steps);
+        for (let j = 0; j < m * 2; j++) traj[next + j] = traj[cur + j] + out[j] * dt;
+        continue;
+      }
+      const ab = ALPHA_BAR[k], abPrev = ALPHA_BAR[timestep((s + 1) / steps)];
+      const sa = Math.sqrt(ab), sn = Math.sqrt(1 - ab);
+      const beta = 1 - ab / abPrev;                    // noise removed by this (possibly long) step
+      const c0 = Math.sqrt(abPrev) * beta / (1 - ab), cx = Math.sqrt(1 - beta) * (1 - abPrev) / (1 - ab);
+      const sigma = Math.sqrt(beta * (1 - abPrev) / (1 - ab));
+      const z = (s * PARTICLES + offset + start) * 2;
+      for (let j = 0; j < m * 2; j++) {
+        const x = traj[cur + j];
+        // estimate of the clean point, clipped to the plotting range as DDPM clips to the data range
+        const x0 = Math.max(-1.5, Math.min(1.5, (x - sn * out[j]) / sa));
+        traj[next + j] = sampler === 'ddpm'
+          ? c0 * x0 + cx * x + sigma * ancestral[z + j]
+          : Math.sqrt(abPrev) * x0 + Math.sqrt(1 - abPrev) * (x - sa * x0) / sn;
+      }
+    }
+  }
+  return traj;
+}
+
+// ---- worker side ----
+if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
+  let run = null;
+  const slice = () => {
+    const r = run;
+    if (!r || r.paused) return;
+    const start = performance.now(), points = [];
+    do {
+      const loss = r.trainer.step(), s = r.trainer.steps;
+      r.ema = s === 1 ? loss : 0.99 * r.ema + 0.01 * loss;
+      if (s === 1 || s % 20 === 0) points.push([s, r.ema]);
+    } while (r.trainer.steps < TOTAL_STEPS && performance.now() - start < 80);
+    const elapsed = performance.now() - start, done = r.trainer.steps - r.lastStep;
+    r.lastStep = r.trainer.steps;
+    const rate = done / elapsed * 1000;
+    r.rate = r.rate ? 0.8 * r.rate + 0.2 * rate : rate;
+    const weights = r.trainer.weights();
+    postMessage({ type: 'progress', id: r.id, step: r.trainer.steps, ema: r.ema, rate: r.rate, points, weights }, [weights.buffer]);
+    if (r.trainer.steps < TOTAL_STEPS) r.timer = setTimeout(slice, 0);
+  };
+  onmessage = ({ data: m }) => {
+    if (m.type === 'train') {
+      if (run) clearTimeout(run.timer);
+      run = { id: m.id, trainer: new Trainer(m.kind, m.data), ema: 0, lastStep: 0, paused: false };
+      slice();
+    } else if (m.type === 'pause' && run) {
+      run.paused = true;
+      clearTimeout(run.timer);
+    } else if (m.type === 'resume' && run && run.paused) {
+      run.paused = false;
+      slice();
+    } else if (m.type === 'sample') {
+      const traj = sample(m.weights, m);
+      postMessage({ type: 'sampled', task: m.task, traj }, [traj.buffer]);
+    }
+  };
+}
+</script>
+
+<!-- ============ Page ============ -->
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const VIEW = 1.2;                       // all canvases show [-VIEW, VIEW]; drawings live in [-1, 1]
+const N = PARTICLES;
+const FRAMES = 50;                      // trajectory resolution used for display
+const HIT = 0.06;                       // a particle this close to a drawn point counts as on the shape
+const STEP_CHOICES = [4, 6, 10, 20, 50];
+const RGB = [[201, 138, 46], [91, 143, 199]];          // class A ochre, class B steel blue
+const RGB_GLOW = [[236, 176, 88], [132, 178, 230]];    // the same hues, lit, for particles
+const BONE = '227,218,201';
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const mixRGB = (mix, set = RGB) => set[0].map((v, k) => Math.round(v + (set[1][k] - v) * mix));
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const toPx = (x, size) => (x / VIEW + 1) * size / 2;
+const toPy = (y, size) => (1 - y / VIEW) * size / 2;
+
+// Both models start from the same seeded noise, and a slider changes only what it controls.
+const noise = seededNormals(20240611, N * 2);
+
+// A few particles whose whole paths are drawn boldly: the ones starting nearest to points on a circle.
+const TRACERS = Array.from({ length: 5 }, (_, k) => {
+  const a = (k + 0.3) / 5 * 2 * Math.PI, tx = 0.98 * Math.cos(a), ty = 0.98 * Math.sin(a);
+  let best = 0, dist = Infinity;
+  for (let i = 0; i < 700; i++) {
+    const d = Math.hypot(noise[i * 2] - tx, noise[i * 2 + 1] - ty);
+    if (d < dist) { dist = d; best = i; }
+  }
+  return best;
+});
+
+const state = {
+  points: [[], []], version: 0, undo: [],
+  tool: '0',
+  phase: 'idle',                        // idle | running | paused | done
+  run: 0, trained: null,                // trained = { version, data }
+  p: 1, playing: false,                 // p: fraction of the sampling steps shown
+  sampler: 'ddpm',                      // diffusion sampler: 'ddpm' or 'ddim'
+  show: { paths: true, field: false },
+  probe: null,                          // hovered position, shared by both models
+};
+const sliderW = () => +$('w').value;
+const sliderMix = () => +$('mix').value;
+const sliderSteps = () => STEP_CHOICES[+$('steps').value];
+const hasData = () => state.points[0].length + state.points[1].length > 0;
+// What the models on screen were trained on; before any training, the current drawing.
+const targets = () => state.trained ? state.trained.data : state.points;
+
+/* ---------------------------------------------------------------- canvas helpers */
+function fitCanvas(canvas) {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
+  const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  return { ctx: canvas.getContext('2d'), W: w, H: h, dpr };
+}
+
+// A faint frame around the paintable square, and its two axes.
+function paintGrid(ctx, S, dpr) {
+  const lo = toPx(-1, S), hi = toPx(1, S), mid = toPx(0, S);
+  ctx.lineWidth = dpr;
+  ctx.strokeStyle = `rgba(${BONE},0.08)`;
+  ctx.strokeRect(lo, lo, hi - lo, hi - lo);
+  ctx.strokeStyle = `rgba(${BONE},0.045)`;
+  ctx.beginPath();
+  ctx.moveTo(mid, lo); ctx.lineTo(mid, hi);
+  ctx.moveTo(lo, mid); ctx.lineTo(hi, mid);
+  ctx.stroke();
+}
+
+// Opaque-looking brush layer: one path for all points, far cheaper than one fill each.
+function paintSolid(ctx, S, points, c, alpha, radius) {
+  const p = points[c];
+  ctx.fillStyle = `rgba(${RGB[c]},${alpha})`;
+  ctx.beginPath();
+  for (let i = 0; i < p.length; i += 2) {
+    const x = toPx(p[i], S), y = toPy(p[i + 1], S);
+    ctx.moveTo(x + radius, y);
+    ctx.arc(x, y, radius, 0, 6.2832);
+  }
+  ctx.fill();
+}
+
+// Translucent points, so that density shows.
+function paintPoints(ctx, S, points, c, alpha, radius) {
+  const p = points[c];
+  ctx.fillStyle = `rgba(${RGB[c]},${alpha})`;
+  for (let i = 0; i < p.length; i += 2) {
+    ctx.beginPath();
+    ctx.arc(toPx(p[i], S), toPy(p[i + 1], S), radius, 0, 6.2832);
+    ctx.fill();
+  }
+}
+
+/* ---------------------------------------------------------------- drawing */
+let stroke = null;
+
+function redrawDraw() {
+  const { ctx, W, dpr } = fitCanvas($('draw'));
+  ctx.clearRect(0, 0, W, W);
+  paintGrid(ctx, W, dpr);
+  const r = Math.max(1.3, W / 330);
+  paintSolid(ctx, W, state.points, 1, 0.9, r);
+  paintSolid(ctx, W, state.points, 0, 0.9, r);
+}
+
+function snapshot() {
+  state.undo.push([state.points[0].slice(), state.points[1].slice()]);
+  if (state.undo.length > 40) state.undo.shift();
+  $('undoBtn').disabled = false;
+}
+
+function markPreset(index) {
+  [...$('presets').children].forEach((b, i) => b.setAttribute('aria-pressed', i === index));
+}
+
+function dataChanged() {
+  state.version++;
+  redrawDraw();
+  markPreset(-1);
+  $('drawEmpty').hidden = hasData();
+  targetsChanged();
+  updateUI();
+}
+
+const MAX_POINTS = 8000;                 // per class; beyond it, random old points make way
+
+function addPoint(c, x, y) {
+  const p = state.points[c];
+  x = clamp(x, -1, 1); y = clamp(y, -1, 1);
+  if (p.length < MAX_POINTS * 2) { p.push(x, y); return; }
+  const i = (Math.random() * MAX_POINTS | 0) * 2;
+  p[i] = x; p[i + 1] = y;
+}
+
+function dab(c, x, y, radius, count) {
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * 6.2832, r = radius * Math.sqrt(Math.random());
+    addPoint(c, x + r * Math.cos(a), y + r * Math.sin(a));
+  }
+}
+
+function erase(x, y, radius) {
+  for (const p of state.points) {
+    let n = 0;
+    for (let i = 0; i < p.length; i += 2) {
+      if (Math.hypot(p[i] - x, p[i + 1] - y) > radius) { p[n++] = p[i]; p[n++] = p[i + 1]; }
+    }
+    p.length = n;
+  }
+}
+
+const brushRadius = () => +$('brush').value;
+const eraserRadius = () => Math.max(0.05, brushRadius() * 2.2);
+
+function eventData(e, el) {
+  const r = el.getBoundingClientRect();
+  return { x: ((e.clientX - r.left) / r.width * 2 - 1) * VIEW,
+           y: (1 - (e.clientY - r.top) / r.height * 2) * VIEW,
+           px: e.clientX - r.left, py: e.clientY - r.top, size: r.width };
+}
+
+function moveRing(e) {
+  const p = eventData(e, $('draw'));
+  const d = (state.tool === 'erase' ? eraserRadius() : brushRadius()) / VIEW * p.size;
+  Object.assign($('brushRing').style, { display: 'block', left: p.px + 'px', top: p.py + 'px', width: d + 'px', height: d + 'px' });
+}
+
+function paintStroke(e) {
+  const p = eventData(e, $('draw'));
+  const from = stroke.last || p;
+  const dist = Math.hypot(p.x - from.x, p.y - from.y);
+  if (state.tool === 'erase') {
+    const steps = Math.max(1, Math.ceil(dist / (eraserRadius() / 2)));
+    for (let i = 1; i <= steps; i++)
+      erase(from.x + (p.x - from.x) * i / steps, from.y + (p.y - from.y) * i / steps, eraserRadius());
+    stroke.last = p;
+    dataChanged();
+    return;
+  }
+  const c = +state.tool, radius = brushRadius();
+  const spacing = Math.max(0.01, radius * 0.45);
+  if (stroke.last && dist < spacing) return;
+  const steps = Math.max(1, Math.ceil(dist / spacing));
+  for (let i = 1; i <= steps; i++)
+    dab(c, from.x + (p.x - from.x) * i / steps, from.y + (p.y - from.y) * i / steps, radius, stroke.last ? 4 : 14);
+  stroke.last = p;
+  dataChanged();
+}
+
+$('draw').addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  $('draw').setPointerCapture(e.pointerId);
+  snapshot();
+  stroke = { last: null };
+  moveRing(e);
+  paintStroke(e);
+});
+$('draw').addEventListener('pointermove', e => { moveRing(e); if (stroke) paintStroke(e); });
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
+  $('draw').addEventListener(type, () => { stroke = null; targetsChanged(); });
+$('draw').addEventListener('pointerleave', () => { $('brushRing').style.display = 'none'; });
+
+function setTool(tool) {
+  state.tool = tool;
+  for (const b of $('tools').children) b.setAttribute('aria-pressed', b.dataset.tool === tool);
+}
+$('tools').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setTool(b.dataset.tool); });
+
+function clearClasses(classes) {
+  if (!classes.some(c => state.points[c].length)) return;
+  snapshot();
+  for (const c of classes) state.points[c].length = 0;
+  dataChanged();
+}
+$('clearBtn').onclick = () => clearClasses([0, 1]);
+$('clearA').onclick = () => clearClasses([0]);
+$('clearB').onclick = () => clearClasses([1]);
+function undo() {
+  const prev = state.undo.pop();
+  if (!prev) return;
+  state.points = prev;
+  $('undoBtn').disabled = !state.undo.length;
+  dataChanged();
+}
+$('undoBtn').onclick = undo;
+$('undoBtn').disabled = true;
+
+/* ---------------------------------------------------------------- examples */
+function segment(pts, x0, y0, x1, y1, n) {
+  for (let i = 0; i < n; i++) {
+    const u = (i + Math.random()) / n;
+    pts.push(x0 + (x1 - x0) * u + 0.008 * randn(), y0 + (y1 - y0) * u + 0.008 * randn());
+  }
+}
+function arc(pts, cx, cy, r, from, to, n) {
+  for (let i = 0; i < n; i++) {
+    const a = from + (to - from) * (i + 0.5) / n;
+    pts.push(cx + r * Math.cos(a) + 0.008 * randn(), cy + r * Math.sin(a) + 0.008 * randn());
+  }
+}
+const PRESETS = [
+  ['Ring', 'A ring, with a blob inside', () => {
+    const A = [], B = [];
+    for (let i = 0; i < 1200; i++) {
+      const a = 2 * Math.PI * i / 1200;
+      A.push(0.55 * Math.cos(a), 0.55 * Math.sin(a));
+      B.push(0.11 * randn(), 0.11 * randn());
+    }
+    return [A, B.map(v => clamp(v, -1, 1))];
+  }],
+  ['Moons', 'Two interlocking half circles', () => {
+    const A = [], B = [];
+    arc(A, -0.27, -0.1, 0.55, 0, Math.PI, 900);
+    arc(B, 0.27, 0.17, 0.55, Math.PI, 2 * Math.PI, 900);
+    return [A, B];
+  }],
+  ['Spirals', 'Two interleaved spirals', () => {
+    const out = [[], []];
+    for (let c = 0; c < 2; c++) for (let i = 0; i < 1400; i++) {
+      const u = Math.sqrt((i + Math.random()) / 1400);
+      const a = u * 3.2 * Math.PI + c * Math.PI, r = 0.08 + 0.78 * u;
+      out[c].push(r * Math.cos(a) + 0.008 * randn(), r * Math.sin(a) + 0.008 * randn());
+    }
+    return out;
+  }],
+  ['Smiley', 'Face outline and features', () => {
+    const A = [], B = [];
+    arc(A, 0, 0, 0.78, 0, 2 * Math.PI, 1400);
+    arc(B, -0.28, 0.26, 0.09, 0, 2 * Math.PI, 160);
+    arc(B, 0.28, 0.26, 0.09, 0, 2 * Math.PI, 160);
+    arc(B, 0, 0.02, 0.46, Math.PI * 1.18, Math.PI * 1.82, 500);
+    return [A, B];
+  }],
+  ['Letters', 'The letters A and B', () => {
+    const A = [], B = [];
+    segment(A, -0.82, -0.5, -0.5, 0.5, 350);
+    segment(A, -0.5, 0.5, -0.18, -0.5, 350);
+    segment(A, -0.69, -0.12, -0.31, -0.12, 150);
+    segment(B, 0.22, -0.5, 0.22, 0.5, 340);
+    segment(B, 0.22, 0.5, 0.48, 0.5, 90);
+    segment(B, 0.22, 0.02, 0.48, 0.02, 90);
+    segment(B, 0.22, -0.5, 0.48, -0.5, 90);
+    arc(B, 0.48, 0.26, 0.24, -Math.PI / 2, Math.PI / 2, 260);
+    arc(B, 0.48, -0.24, 0.26, -Math.PI / 2, Math.PI / 2, 280);
+    return [A, B];
+  }],
+];
+
+function loadPreset(i) {
+  if (hasData()) snapshot();
+  state.points = PRESETS[i][2]();
+  dataChanged();
+  markPreset(i);
+}
+
+PRESETS.forEach(([name, title], i) => {
+  const b = document.createElement('button');
+  b.textContent = name;
+  b.title = title;
+  b.onclick = () => loadPreset(i);
+  $('presets').append(b);
+});
+
+/* ---------------------------------------------------------------- workers */
+const coreURL = URL.createObjectURL(new Blob([$('core').textContent], { type: 'text/javascript' }));
+
+// A shared pool for sampling, so long integrations never block the page or the trainers.
+const pool = {
+  idle: Array.from({ length: clamp((navigator.hardwareConcurrency || 4) - 3, 2, 6) }, () => new Worker(coreURL)),
+  queue: [], waiting: new Map(), next: 0,
+  get size() { return this.idle.length + this.waiting.size; },
+  run(message, urgent) {
+    return new Promise(resolve => {
+      const task = { message: { ...message, type: 'sample', task: ++this.next }, resolve };
+      urgent ? this.queue.unshift(task) : this.queue.push(task);
+      this.pump();
+    });
+  },
+  pump() {
+    while (this.idle.length && this.queue.length) {
+      const worker = this.idle.pop(), task = this.queue.shift();
+      this.waiting.set(task.message.task, { worker, resolve: task.resolve });
+      worker.onmessage = ({ data }) => {
+        const w = this.waiting.get(data.task);
+        this.waiting.delete(data.task);
+        this.idle.push(w.worker);
+        w.resolve(data.traj);
+        this.pump();
+      };
+      worker.postMessage(task.message);
+    }
+  },
+};
+
+/* ---------------------------------------------------------------- scoring */
+const CELL = HIT, SPAN = 44;            // hash grid covering [-1.32, 1.32]
+function cellOf(x, y) {
+  const i = Math.floor(x / CELL) + SPAN / 2, j = Math.floor(y / CELL) + SPAN / 2;
+  return i >= 0 && j >= 0 && i < SPAN && j < SPAN ? j * SPAN + i : -1;
+}
+function buildIndex(xy) {
+  const grid = Array.from({ length: SPAN * SPAN }, () => []);
+  for (let i = 0; i < xy.length; i += 2) {
+    const c = cellOf(xy[i], xy[i + 1]);
+    if (c >= 0) grid[c].push(xy[i], xy[i + 1]);
+  }
+  return grid;
+}
+function nearest2(grid, x, y) {         // squared distance to the closest point within one cell ring
+  const c = cellOf(x, y);
+  let best = Infinity;
+  if (c < 0) return best;
+  for (let dj = -SPAN; dj <= SPAN; dj += SPAN) for (let di = -1; di <= 1; di++) {
+    const cell = grid[c + dj + di];
+    if (!cell) continue;
+    for (let k = 0; k < cell.length; k += 2) {
+      const d = (cell[k] - x) ** 2 + (cell[k + 1] - y) ** 2;
+      if (d < best) best = d;
+    }
+  }
+  return best;
+}
+
+// Soft-binned 2-D histogram over the view, normalised to sum to 1 (for points inside it).
+const BINS = 30;
+function density(xy) {
+  const d = new Float32Array(BINS * BINS), n = xy.length / 2, size = 2 * VIEW / BINS;
+  for (let i = 0; i < xy.length; i += 2) {
+    const u = (xy[i] + VIEW) / size - 0.5, v = (xy[i + 1] + VIEW) / size - 0.5;
+    const x = Math.floor(u), y = Math.floor(v), fx = u - x, fy = v - y;
+    for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+      if (x + dx < 0 || x + dx >= BINS || y + dy < 0 || y + dy >= BINS) continue;
+      d[(y + dy) * BINS + x + dx] += (dx ? fx : 1 - fx) * (dy ? fy : 1 - fy) / n;
+    }
+  }
+  return d;
+}
+
+let targetIndex = null;
+// Share of endpoints on each shape, and the overlap between their density and each drawing's.
+function measure(ends) {
+  targetIndex ||= targets().map(p => ({ grid: buildIndex(p), density: p.length ? density(p) : null }));
+  const n = ends.length / 2, land = [0, 0, 0];
+  for (let i = 0; i < n; i++) {
+    const a = nearest2(targetIndex[0].grid, ends[i * 2], ends[i * 2 + 1]);
+    const b = nearest2(targetIndex[1].grid, ends[i * 2], ends[i * 2 + 1]);
+    land[Math.min(a, b) > HIT * HIT ? 2 : a <= b ? 0 : 1]++;
+  }
+  const own = density(ends);
+  const match = targetIndex.map(t => t.density && t.density.reduce((s, v, k) => s + Math.min(v, own[k]), 0));
+  return { land: land.map(v => v / n), match };
+}
+const pct = v => v === null ? '–' : `${Math.round(v * 100)}%`;
+
+/* ---------------------------------------------------------------- one pane per method */
+const GALLERY = [[0, 'ignores the class'], [1, 'ordinary conditional sampling'], [2, 'guided'], [5, 'over-guided']];
+const GALLERY_N = 700;
+const GRID = 15;
+const gridXY = new Float32Array(GRID * GRID * 2);
+for (let j = 0; j < GRID; j++) for (let i = 0; i < GRID; i++) {
+  gridXY[(j * GRID + i) * 2] = -1.1 + 2.2 * i / (GRID - 1);
+  gridXY[(j * GRID + i) * 2 + 1] = -1.1 + 2.2 * j / (GRID - 1);
+}
+
+function arrow(ctx, x0, y0, x1, y1, color, width, head) {
+  const len = Math.hypot(x1 - x0, y1 - y0);
+  if (len < 1) return;
+  const ux = (x1 - x0) / len, uy = (y1 - y0) / len, h = Math.min(head, len * 0.6);
+  ctx.strokeStyle = ctx.fillStyle = color;
+  ctx.lineWidth = width;
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1 - ux * h * 0.8, y1 - uy * h * 0.8); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x1 - ux * h - uy * h * 0.5, y1 - uy * h + ux * h * 0.5);
+  ctx.lineTo(x1 - ux * h + uy * h * 0.5, y1 - uy * h - ux * h * 0.5);
+  ctx.fill();
+}
+
+class Pane {
+  constructor(kind, title, does) {
+    this.kind = kind;
+    this.el = $(kind);
+    this.el.append($('paneTemplate').content.cloneNode(true));
+    const q = s => this.el.querySelector(s);
+    this.q = q;
+    q('h2').textContent = title;
+    q('.does').textContent = does;
+    this.under = q('canvas.under');
+    this.glCanvas = q('canvas.gl');
+    this.over = q('canvas.over');
+    this.spark = q('canvas.spark');
+    this.sched = q('canvas.sched');
+    this.tip = q('.tip');
+
+    // display positions glide toward the latest sample, so updates look continuous
+    this.shown = new Float32Array((FRAMES + 1) * N * 2);
+    this.goal = new Float32Array((FRAMES + 1) * N * 2);
+    for (let f = 0; f <= FRAMES; f++) { this.shown.set(noise, f * N * 2); this.goal.set(noise, f * N * 2); }
+    this.shownMix = this.goalMix = 0;
+    this.morphUntil = 0;
+    this.wantSample = this.sampling = false;
+    this.sampledAt = 0;
+    this.reset();
+
+    this.worker = new Worker(coreURL);
+    this.worker.onmessage = ({ data }) => this.progress(data);
+    this.worker.onerror = e => { q('.lossCap').textContent = 'training failed'; console.error(e.message); };
+
+    this.tiles = GALLERY.map(([w, label]) => {
+      const b = document.createElement('button');
+      b.className = 'tile';
+      b.title = `w = ${w}: ${label}. Click to apply.`;
+      b.setAttribute('aria-pressed', w === 1);
+      b.innerHTML = `<canvas></canvas><span><b>w ${w}</b><i></i></span>`;
+      b.onclick = () => { $('w').value = w; wChanged(); setProgress(1); requestSample(); };
+      q('.tiles').append(b);
+      return { w, el: b, canvas: b.querySelector('canvas'), stat: b.querySelector('i'), ends: null, mix: 0 };
+    });
+    this.galleryGen = 0;
+
+    this.over.addEventListener('pointermove', e => this.probeAt(e));
+    this.over.addEventListener('pointerdown', e => this.probeAt(e));
+    this.over.addEventListener('pointerleave', () => { state.probe = null; redraw(); });
+    this.spark.addEventListener('pointermove', e => { this.hover = e.clientX - this.spark.getBoundingClientRect().left; this.drawSpark(); });
+    this.spark.addEventListener('pointerleave', () => { this.hover = null; this.drawSpark(); });
+
+    this.gl = this.glCanvas.getContext('webgl2', { antialias: true, premultipliedAlpha: true });
+    if (this.gl) this.initGL();
+    this.glCanvas.addEventListener('webglcontextlost', e => e.preventDefault());
+    this.glCanvas.addEventListener('webglcontextrestored', () => { this.initGL(); this.trailsStale = this.dirty = true; });
+  }
+
+  get sampler() { return this.kind === 'flow' ? 'euler' : state.sampler; }
+
+  reset() {
+    this.weights = null;
+    this.version = 0;                   // bumps with every new set of weights
+    this.loss = [];
+    this.step = this.ema = this.rate = 0;
+    this.hover = null;
+    this.field = null;
+  }
+
+  /* -------- training */
+  start(data) {
+    this.reset();
+    this.q('.readout').hidden = true;
+    this.worker.postMessage({ type: 'train', id: state.run, kind: this.kind, data });
+    this.clearGallery();
+    this.showLoss();
+  }
+
+  progress(m) {
+    if (m.id !== state.run) return;
+    Object.assign(this, { step: m.step, ema: m.ema, rate: m.rate, weights: m.weights });
+    this.version++;
+    this.loss.push(...m.points);
+    this.showLoss();
+    this.requestSample();
+    trainingProgressed();
+  }
+
+  showLoss() {
+    this.q('.lossCap').textContent = this.step ? `loss ${this.ema.toFixed(3)}` : 'loss –';
+    this.drawSpark();
+  }
+
+  // The baseline spans the whole run, so the length of the line doubles as progress.
+  drawSpark() {
+    const { ctx, W, H, dpr } = fitCanvas(this.spark);
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = `rgba(${BONE},0.16)`;
+    ctx.fillRect(0, H - dpr, W, dpr);
+    this.tip.hidden = true;
+    if (this.loss.length < 2) return;
+    const max = this.loss.reduce((m, p) => Math.max(m, p[1]), 0);
+    const X = s => s / TOTAL_STEPS * W;
+    const Y = v => H - 2 * dpr - v / max * (H - 5 * dpr);
+    ctx.fillStyle = `rgba(${BONE},0.6)`;
+    ctx.fillRect(0, H - dpr, X(this.step), dpr);
+    ctx.strokeStyle = `rgb(${BONE})`;
+    ctx.lineWidth = 1.4 * dpr;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (const [s, v] of this.loss) ctx.lineTo(X(s), Y(v));
+    ctx.stroke();
+    if (this.hover === null) return;
+    const step = this.hover * dpr / W * TOTAL_STEPS;
+    const p = this.loss.reduce((a, b) => Math.abs(b[0] - step) < Math.abs(a[0] - step) ? b : a);
+    ctx.fillStyle = `rgb(${BONE})`;
+    ctx.beginPath();
+    ctx.arc(X(p[0]), Y(p[1]), 3 * dpr, 0, 6.2832);
+    ctx.fill();
+    this.tip.hidden = false;
+    this.tip.textContent = `step ${p[0].toLocaleString()} · loss ${p[1].toFixed(3)}`;
+    this.tip.style.left = clamp(X(p[0]) / dpr - this.tip.offsetWidth / 2, 0, Math.max(0, this.spark.clientWidth - this.tip.offsetWidth)) + 'px';
+  }
+
+  // Signal and noise weights of a particle's training-time mixture, across the sampling run.
+  blend(p) {
+    if (this.kind === 'flow') return [flowTime(p), remaining(p)];
+    const ab = ALPHA_BAR[timestep(p)];
+    return [Math.sqrt(ab), Math.sqrt(1 - ab)];
+  }
+
+  drawSchedule() {
+    const { ctx, W, H, dpr } = fitCanvas(this.sched);
+    ctx.clearRect(0, 0, W, H);
+    const Y = v => H - 2 * dpr - v * (H - 4 * dpr);
+    ctx.fillStyle = `rgba(${BONE},0.16)`;
+    ctx.fillRect(0, H - dpr, W, dpr);
+    for (const [which, alpha, dash] of [[1, 0.45, [3 * dpr, 3 * dpr]], [0, 1, []]]) {
+      ctx.setLineDash(dash);
+      ctx.strokeStyle = `rgba(${BONE},${alpha})`;
+      ctx.lineWidth = 1.4 * dpr;
+      ctx.beginPath();
+      for (let i = 0; i <= 60; i++) ctx.lineTo(i / 60 * W, Y(this.blend(i / 60)[which]));
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.fillStyle = `rgba(${BONE},0.7)`;
+    ctx.fillRect(clamp(state.p * W - dpr / 2, 0, W - dpr), 0, dpr, H);
+  }
+
+  /* -------- sampling */
+  requestSample() { this.wantSample = true; this.pumpSample(); }
+
+  async pumpSample() {
+    if (!this.wantSample || this.sampling || document.hidden || !this.weights) return;
+    // While training, a few previews a second are plenty: motion between them is tweened,
+    // and every core spent sampling is one the trainers do not get.
+    const now = performance.now();
+    if (state.phase === 'running' && !dragging && now - this.sampledAt < 650) return;
+    this.sampledAt = now;
+    this.wantSample = false;
+    this.sampling = true;
+    const weights = this.weights, run = state.run, sampler = this.sampler;
+    const w = sliderW(), mix = sliderMix();
+    const quick = state.phase === 'running' || dragging;
+    const steps = quick ? Math.min(24, sliderSteps()) : sliderSteps();
+    const parts = Math.max(1, Math.floor(pool.size / 2)), per = Math.ceil(N / parts);
+    const jobs = [];
+    for (let offset = 0; offset < N; offset += per)
+      jobs.push(pool.run({ weights, noise: noise.slice(offset * 2, (offset + per) * 2), offset, w, mix, steps, sampler }, true)
+        .then(traj => ({ offset, count: traj.length / 2 / (steps + 1), traj })));
+    const done = await Promise.all(jobs);
+    this.sampling = false;
+    if (run === state.run) {
+      for (const { offset, count, traj } of done) {
+        for (let f = 0; f <= FRAMES; f++) {
+          const u = f / FRAMES * steps, lo = Math.min(steps - 1, Math.floor(u)), a = u - lo;
+          const from = lo * count * 2, to = from + count * 2, out = (f * N + offset) * 2;
+          for (let k = 0; k < count * 2; k++) this.goal[out + k] = traj[from + k] + (traj[to + k] - traj[from + k]) * a;
+        }
+      }
+      this.goalMix = mix;
+      this.morphUntil = performance.now() + 900;
+      this.updateReadout(mix);
+      // A quick preview gets replaced by a full-resolution pass once nothing is changing.
+      if (quick && !dragging && state.phase !== 'running' && steps !== sliderSteps()) this.wantSample = true;
+    }
+    this.pumpSample();
+  }
+
+  updateReadout(mix) {
+    const points = targets();
+    const { land, match } = measure(this.goal.subarray(FRAMES * N * 2));
+    this.q('.readout').hidden = false;
+    this.q('.readA').hidden = !points[0].length;
+    this.q('.readB').hidden = !points[1].length;
+    this.q('.onA').textContent = pct(land[0]);
+    this.q('.onB').textContent = pct(land[1]);
+    // Match is only meaningful against a single class.
+    this.q('.match').textContent = (mix === 0 || mix === 1) && match[mix] !== null ? `match ${pct(match[mix])}` : '';
+    this.lastScore = { land, match };
+  }
+
+  /* -------- guidance thumbnails */
+  drawTile(tile) {
+    const { ctx, W } = fitCanvas(tile.canvas);
+    const points = targets();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, W, W);
+    const extent = points.reduce((m, p) => p.reduce((a, v) => Math.max(a, Math.abs(v)), m), 0);
+    const zoom = VIEW / clamp(extent * 1.18, 0.6, VIEW);        // fit whatever was drawn
+    ctx.setTransform(zoom, 0, 0, zoom, W / 2 * (1 - zoom), W / 2 * (1 - zoom));
+    const r = Math.max(1, W / 190);
+    paintPoints(ctx, W, points, 1, 0.14, r);
+    paintPoints(ctx, W, points, 0, 0.14, r);
+    if (!tile.ends) { tile.stat.textContent = ''; return; }
+    ctx.fillStyle = `rgba(${mixRGB(tile.mix, RGB_GLOW)},0.75)`;
+    for (let i = 0; i < tile.ends.length; i += 2)
+      ctx.fillRect(toPx(tile.ends[i], W) - r * 0.55, toPy(tile.ends[i + 1], W) - r * 0.55, r * 1.1, r * 1.1);
+  }
+
+  clearGallery() {
+    this.galleryGen++;
+    for (const t of this.tiles) { t.ends = null; this.drawTile(t); }
+  }
+
+  refreshGallery() {
+    if (!this.weights) return;
+    const gen = ++this.galleryGen, weights = this.weights, mix = sliderMix(), steps = sliderSteps(), sampler = this.sampler;
+    for (const tile of this.tiles) {
+      pool.run({ weights, noise: noise.slice(0, GALLERY_N * 2), w: tile.w, mix, steps, sampler }).then(traj => {
+        if (gen !== this.galleryGen) return;
+        tile.ends = traj.slice(traj.length - GALLERY_N * 2);
+        tile.mix = mix;
+        this.drawTile(tile);
+        const { match } = measure(tile.ends);
+        tile.stat.textContent = mix === 0 || mix === 1 ? pct(match[mix]) : '';
+      });
+    }
+  }
+
+  /* -------- particles (WebGL) */
+  initGL() {
+    const gl = this.gl;
+    const program = (vs, fs) => {
+      const p = gl.createProgram();
+      for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, '#version 300 es\nprecision highp float;\n' + src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        gl.attachShader(p, s);
+      }
+      gl.bindAttribLocation(p, 0, 'pos');
+      gl.linkProgram(p);
+      const u = {};
+      for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
+        const name = gl.getActiveUniform(p, i).name;
+        u[name] = gl.getUniformLocation(p, name);
+      }
+      return { p, u };
+    };
+    const vertexArray = (data, indices) => {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const buffer = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      if (indices) {
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+      }
+      gl.bindVertexArray(null);
+      return { vao, buffer };
+    };
+    this.dots = program(
+      `in vec2 pos; uniform float size;
+       void main() { gl_Position = vec4(pos / ${VIEW.toFixed(3)}, 0, 1); gl_PointSize = size; }`,
+      `uniform vec4 color; uniform float soft; out vec4 o;
+       void main() {
+         float r = length(gl_PointCoord - 0.5) * 2.0;
+         float a = color.a * (1.0 - smoothstep(1.0 - soft, 1.0, r));
+         o = vec4(color.rgb * a, a);
+       }`);
+    // Index order is step by step, so drawing a prefix draws every path up to a time.
+    this.lines = program(
+      `in vec2 pos; uniform float head, boost; out float fade;
+       void main() {
+         float step = float(gl_VertexID / ${N});
+         float u = step / ${FRAMES}.0;
+         fade = u * u * u + boost * smoothstep(head - 10.0, head, step);
+         gl_Position = vec4(pos / ${VIEW.toFixed(3)}, 0, 1);
+       }`,
+      `uniform vec4 color; in float fade; out vec4 o;
+       void main() { float a = color.a * fade; o = vec4(color.rgb * a, a); }`);
+    const indices = new Uint32Array(FRAMES * N * 2);
+    for (let f = 0, k = 0; f < FRAMES; f++)
+      for (let p = 0; p < N; p++) { indices[k++] = f * N + p; indices[k++] = (f + 1) * N + p; }
+    this.trails = vertexArray(this.shown, indices);
+    this.heads = new Float32Array(N * 2);
+    this.headArray = vertexArray(this.heads);
+    this.trailsStale = false;
+  }
+
+  renderGL() {
+    const gl = this.gl;
+    if (!gl) return;
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const size = Math.round(this.glCanvas.clientWidth * dpr);
+    if (this.glCanvas.width !== size) this.glCanvas.width = this.glCanvas.height = size;
+    gl.viewport(0, 0, size, size);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+
+    const idle = !state.trained;
+    const color = idle ? [0.66, 0.63, 0.57] : mixRGB(this.shownMix, RGB_GLOW).map(v => v / 255);
+    const scale = size / 600;
+    const head = state.p * FRAMES;
+
+    if (state.show.paths && this.sampler !== 'ddpm' && !idle && head > 0.5) {
+      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.useProgram(this.lines.p);
+      gl.bindVertexArray(this.trails.vao);
+      if (this.trailsStale) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.trails.buffer);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.shown);
+        this.trailsStale = false;
+      }
+      gl.uniform1f(this.lines.u.head, head);
+      gl.uniform1f(this.lines.u.boost, state.p < 1 ? 1.6 : 0.2);      // comet tails in motion, quiet at rest
+      gl.uniform4f(this.lines.u.color, ...color, 0.012 * dpr);        // lines are 1 device pixel wide
+      gl.drawElements(gl.LINES, Math.floor(head) * N * 2, gl.UNSIGNED_INT, 0);
+    }
+
+    const lo = Math.min(FRAMES - 1, Math.floor(head)), a = head - lo, heads = this.heads, shown = this.shown;
+    for (let k = 0; k < N * 2; k++) {
+      const from = shown[lo * N * 2 + k];
+      heads[k] = from + (shown[(lo + 1) * N * 2 + k] - from) * a;
+    }
+    gl.useProgram(this.dots.p);
+    gl.bindVertexArray(this.headArray.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.headArray.buffer);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, heads);
+    gl.blendFunc(gl.ONE, gl.ONE);                      // faint halo
+    gl.uniform1f(this.dots.u.size, 9 * scale);
+    gl.uniform1f(this.dots.u.soft, 1);
+    gl.uniform4f(this.dots.u.color, ...color, idle ? 0.015 : 0.035);
+    gl.drawArrays(gl.POINTS, 0, N);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);      // crisp core
+    gl.uniform1f(this.dots.u.size, Math.max(2, 3.4 * scale));
+    gl.uniform1f(this.dots.u.soft, 0.5);
+    gl.uniform4f(this.dots.u.color, ...color, idle ? 0.55 : 0.9);
+    gl.drawArrays(gl.POINTS, 0, N);
+    gl.bindVertexArray(null);
+  }
+
+  /* -------- overlays: drawing underlay, tracer paths, field, probe */
+  drawUnder() {
+    const { ctx, W, dpr } = fitCanvas(this.under);
+    ctx.clearRect(0, 0, W, W);
+    paintGrid(ctx, W, dpr);
+    const r = Math.max(1.4, W / 270);
+    paintPoints(ctx, W, targets(), 1, 0.17, r);
+    paintPoints(ctx, W, targets(), 0, 0.17, r);
+  }
+
+  // What the network says at a list of positions, p of the way through sampling.
+  // `dir` is the way particles are being pushed: velocity, or minus the predicted noise.
+  evaluate(xy, p) {
+    const net = makeNet(), n = xy.length / 2, mix = sliderMix(), w = sliderW();
+    const flow = this.kind === 'flow';
+    const t = flow ? flowTime(p) : timestep(p) / DIFFUSION_T;
+    const ws = makeWorkspace(net, n);
+    for (let i = 0; i < n; i++) {
+      encode(net, ws.a[0], i * net.nIn, xy[i * 2], xy[i * 2 + 1], t);
+      setClass(net, ws.a[0], i * net.nIn, 1 - mix, mix, 0);
+    }
+    const cond = forward(net, this.weights, ws, n).slice();
+    for (let i = 0; i < n; i++) setClass(net, ws.a[0], i * net.nIn, 0, 0, 1);
+    const uncond = forward(net, this.weights, ws, n).slice();
+    const guided = uncond.map((u, k) => u + w * (cond[k] - u));
+    const sign = flow ? 1 : -1;
+    // the model's guess of where each position ends up
+    const ab = ALPHA_BAR[timestep(p)];
+    const guess = guided.map((o, k) => flow ? xy[k] + (1 - t) * o
+      : clamp((xy[k] - Math.sqrt(1 - ab) * o) / Math.sqrt(ab), -1.5, 1.5));
+    return { uncond: uncond.map(v => sign * v), cond: cond.map(v => sign * v), dir: guided.map(v => sign * v), guess };
+  }
+
+  drawOver(now) {
+    const { ctx, W, dpr } = fitCanvas(this.over);
+    ctx.clearRect(0, 0, W, W);
+    if (!this.weights) return;
+    const p = Math.min(state.p, 0.96);          // the last moments before data
+
+    if (state.show.field) {
+      // the field costs a few milliseconds, so it is recomputed only when something it depends on moves
+      const key = [p.toFixed(2), this.version, sliderW(), sliderMix()].join();
+      if (!this.field || (this.field.key !== key && now - this.field.at > 90))
+        this.field = { key, at: now, dir: this.evaluate(gridXY, p).dir };
+      else if (this.field.key !== key) this.dirty = true;
+      const cell = toPx(2.2 / (GRID - 1), W) - toPx(0, W), dir = this.field.dir;
+      for (let i = 0; i < GRID * GRID; i++) {
+        const vx = dir[i * 2], vy = dir[i * 2 + 1], speed = Math.hypot(vx, vy) || 1e-6;
+        const len = cell * 0.8 * Math.tanh(speed / 1.4);
+        const x = toPx(gridXY[i * 2], W), y = toPy(gridXY[i * 2 + 1], W);
+        const dx = vx / speed * len / 2, dy = -vy / speed * len / 2;
+        arrow(ctx, x - dx, y - dy, x + dx, y + dy, `rgba(${BONE},${0.1 + 0.38 * Math.tanh(speed / 1.6)})`, dpr, 4.5 * dpr);
+      }
+    }
+    if (state.show.paths && state.trained) this.drawTracers(ctx, W, dpr);
+    if (state.probe) this.drawProbe(ctx, W, dpr, p);
+  }
+
+  // Whole paths of a few particles. Older segments fade, so the recent motion reads first.
+  drawTracers(ctx, W, dpr) {
+    const head = state.p * FRAMES, lo = Math.min(FRAMES - 1, Math.floor(head)), a = head - lo, s = this.shown;
+    ctx.lineWidth = 1.3 * dpr;
+    ctx.lineCap = 'round';
+    for (const i of TRACERS) {
+      const at = (f, k) => s[(f * N + i) * 2 + k];
+      const x = at(lo, 0) + (at(lo + 1, 0) - at(lo, 0)) * a, y = at(lo, 1) + (at(lo + 1, 1) - at(lo, 1)) * a;
+      for (let f = 0; f <= lo; f++) {
+        const age = (f + 1) / (lo + 1);                    // 0 oldest, 1 newest
+        ctx.strokeStyle = `rgba(${BONE},${0.05 + 0.75 * age ** 3.5})`;
+        ctx.beginPath();
+        ctx.moveTo(toPx(at(f, 0), W), toPy(at(f, 1), W));
+        ctx.lineTo(toPx(f === lo ? x : at(f + 1, 0), W), toPy(f === lo ? y : at(f + 1, 1), W));
+        ctx.stroke();
+      }
+      ctx.strokeStyle = `rgba(${BONE},0.55)`;              // open circle: where it started
+      ctx.beginPath(); ctx.arc(toPx(at(0, 0), W), toPy(at(0, 1), W), 2.8 * dpr, 0, 6.2832); ctx.stroke();
+      ctx.fillStyle = `rgb(${BONE})`;                      // filled circle: where it is now
+      ctx.strokeStyle = '#1d1d1c';
+      ctx.beginPath(); ctx.arc(toPx(x, W), toPy(y, W), 3.4 * dpr, 0, 6.2832); ctx.fill(); ctx.stroke();
+    }
+  }
+
+  probeAt(e) {
+    const q = eventData(e, this.over);
+    state.probe = { x: q.x, y: q.y };
+    redraw();
+  }
+
+  drawProbe(ctx, W, dpr, p) {
+    const { x: px, y: py } = state.probe;
+    const v = this.evaluate(Float32Array.of(px, py), p);
+    const x = toPx(px, W), y = toPy(py, W);
+    // one unit of output is drawn as 0.3 data units, shrunk if the longest arrow would get too big
+    const longest = Math.max(1e-6, ...[v.cond, v.uncond, v.dir].map(a => Math.hypot(a[0], a[1])));
+    const k = Math.min(0.3, 0.7 / longest) * W / (2 * VIEW);
+    const tip = a => [x + a[0] * k, y - a[1] * k];
+    const color = `rgb(${mixRGB(sliderMix(), RGB_GLOW)})`, grey = '#8d877b', bone = `rgb(${BONE})`;
+    ctx.setLineDash([3 * dpr, 3 * dpr]);
+    ctx.strokeStyle = `rgba(${BONE},0.6)`; ctx.lineWidth = dpr;
+    ctx.beginPath(); ctx.moveTo(...tip(v.uncond)); ctx.lineTo(...tip(v.dir)); ctx.stroke();
+    ctx.setLineDash([]);
+    arrow(ctx, x, y, ...tip(v.dir), bone, 3 * dpr, 11 * dpr);
+    arrow(ctx, x, y, ...tip(v.uncond), grey, 2 * dpr, 9 * dpr);
+    arrow(ctx, x, y, ...tip(v.cond), color, 2 * dpr, 9 * dpr);
+    ctx.fillStyle = bone;
+    ctx.beginPath(); ctx.arc(x, y, 3 * dpr, 0, 6.2832); ctx.fill();
+    ctx.strokeStyle = bone; ctx.lineWidth = 1.5 * dpr;     // open ring: predicted end point
+    ctx.beginPath(); ctx.arc(toPx(v.guess[0], W), toPy(v.guess[1], W), 7 * dpr, 0, 6.2832); ctx.stroke();
+
+    const sym = this.kind === 'flow' ? 'v' : '−ε';
+    const rows = [[grey, `${sym} no class`, v.uncond], [color, `${sym} class`, v.cond], [bone, `${sym} guided`, v.dir]];
+    const bw = 158 * dpr, bh = 62 * dpr;
+    const bx = x > W / 2 ? 8 * dpr : W - bw - 8 * dpr, by = 8 * dpr;
+    ctx.fillStyle = '#1d1d1cf2'; ctx.strokeStyle = `rgba(${BONE},0.2)`; ctx.lineWidth = dpr;
+    ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 6 * dpr); ctx.fill(); ctx.stroke();
+    ctx.font = `${11 * dpr}px ui-monospace, Menlo, monospace`;
+    ctx.textBaseline = 'middle';
+    rows.forEach(([c, label, a], i) => {
+      const ry = by + (13 + 18 * i) * dpr;
+      ctx.fillStyle = c; ctx.fillRect(bx + 9 * dpr, ry - dpr, 10 * dpr, 2 * dpr);
+      ctx.fillStyle = bone; ctx.textAlign = 'left'; ctx.fillText(label, bx + 25 * dpr, ry);
+      ctx.fillStyle = '#a8a294'; ctx.textAlign = 'right'; ctx.fillText(Math.hypot(a[0], a[1]).toFixed(2), bx + bw - 9 * dpr, ry);
+    });
+  }
+}
+
+const panes = [new Pane('flow', 'Flow matching', 'predicts velocity'), new Pane('ddpm', 'Diffusion', 'predicts noise')];
+
+// The diffusion pane can sample its one trained model two ways.
+for (const [id, label, title] of [['ddpm', 'DDPM', 'Adds fresh noise at every step'], ['ddim', 'DDIM', 'Same model, no added noise']]) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.title = title;
+  b.dataset.sampler = id;
+  b.setAttribute('aria-pressed', id === state.sampler);
+  b.onclick = () => {
+    state.sampler = id;
+    for (const x of b.parentElement.children) x.setAttribute('aria-pressed', x === b);
+    panes[1].dirty = true;
+    panes[1].requestSample();
+    if (state.phase !== 'running') panes[1].refreshGallery();
+  };
+  panes[1].q('.tools').append(b);
+}
+
+/* ---------------------------------------------------------------- training */
+let galleryClock = 0, finishedRun = 0;
+const requestSample = () => panes.forEach(p => p.requestSample());
+const refreshGallery = () => panes.forEach(p => p.refreshGallery());
+function redraw() { for (const p of panes) p.dirty = true; }
+
+function targetsChanged() {
+  if (state.trained) return;            // the model views keep showing the training data
+  targetIndex = null;
+  if (!stroke) underDirty = true;
+}
+
+function startTraining() {
+  if (!hasData()) return;
+  const data = state.points.map(p => Float32Array.from(p));
+  // If only one class was drawn, point the class slider at it.
+  if (!data[0].length) setMix(1); else if (!data[1].length) setMix(0);
+  state.phase = 'running';
+  state.run++;
+  state.trained = { version: state.version, data: state.points.map(p => p.slice()) };
+  setProgress(1);
+  targetIndex = null;
+  underDirty = true;
+  galleryClock = performance.now();
+  for (const pane of panes) pane.start(data);
+  footnote();
+  updateUI();
+}
+
+function toggleTraining() {
+  if (state.phase === 'running') {
+    state.phase = 'paused';
+    for (const pane of panes) pane.worker.postMessage({ type: 'pause' });
+    updateUI();
+    requestSample();
+    refreshGallery();
+  } else if (state.phase === 'paused') {
+    state.phase = 'running';
+    for (const pane of panes) pane.worker.postMessage({ type: 'resume' });
+    updateUI();
+  } else startTraining();
+}
+
+function trainingProgressed() {
+  const finished = panes.every(p => p.step >= TOTAL_STEPS);
+  if (finished && finishedRun !== state.run) {
+    finishedRun = state.run;
+    state.phase = 'done';
+    requestSample();
+    refreshGallery();
+    if (!reduceMotion) play();
+  } else if (state.phase === 'running' && performance.now() - galleryClock > 10000) {
+    galleryClock = performance.now();
+    refreshGallery();
+  }
+  updateUI();
+}
+
+$('trainBtn').onclick = $('ctaBtn').onclick = toggleTraining;
+$('restartBtn').onclick = $('staleBtn').onclick = startTraining;
+
+function updateUI() {
+  const { phase, trained } = state;
+  $('trainBtn').textContent = { idle: 'Train both', running: 'Pause', paused: 'Resume', done: 'Train again' }[phase];
+  $('trainBtn').disabled = !hasData() && (phase === 'idle' || phase === 'done');
+  $('restartBtn').hidden = !(phase === 'running' || phase === 'paused');
+  const step = Math.min(...panes.map(p => p.step)), rate = Math.min(...panes.map(p => p.rate));
+  $('status').textContent = phase === 'running' && rate ? `${Math.ceil((TOTAL_STEPS - step) / rate)} s left`
+    : phase === 'paused' ? `paused at step ${step.toLocaleString()}`
+    : phase === 'done' ? `${TOTAL_STEPS.toLocaleString()} steps each` : '';
+  $('prompt').hidden = !!trained;
+  $('ctaBtn').disabled = !hasData();
+  $('promptText').textContent = !panes[0].gl ? 'This browser does not support WebGL 2.'
+    : hasData() ? 'Both models start as pure noise' : 'Paint a shape first';
+  $('stale').hidden = !(trained && hasData() && trained.version !== state.version);
+}
+
+function footnote() {
+  $('footnote').textContent = targets().every(p => p.length)
+    ? 'Try 6 steps and press play to see the two methods part ways.'
+    : 'Draw both classes to see guidance make a difference.';
+}
+
+/* ---------------------------------------------------------------- controls */
+let dragging = false;
+
+function wChanged() {
+  const w = sliderW();
+  $('wVal').textContent = w.toFixed(1);
+  $('wHint').textContent = w === 0 ? 'ignores class' : w < 1 ? 'weak' : w === 1 ? 'conditional' : w <= 2.5 ? 'guided' : 'extrapolating';
+  for (const pane of panes) for (const t of pane.tiles) t.el.setAttribute('aria-pressed', t.w === w);
+  redraw();
+}
+function mixChanged() {
+  const mix = sliderMix();
+  $('mixVal').textContent = mix === 0 ? 'A' : mix === 1 ? 'B' : mix.toFixed(2);
+  $('mixVal').style.color = `rgb(${mixRGB(mix, RGB_GLOW)})`;
+  redraw();
+}
+function setMix(v) {
+  $('mix').value = v;
+  mixChanged();
+  for (const pane of panes) { pane.goalMix = v; pane.morphUntil = performance.now() + 700; }
+}
+function stepsChanged() {
+  $('stepsVal').textContent = sliderSteps();
+  showProgress();
+}
+
+for (const [id, changed] of [['w', wChanged], ['mix', mixChanged], ['steps', stepsChanged]]) {
+  $(id).addEventListener('input', () => { dragging = true; setProgress(1); changed(); requestSample(); });
+  $(id).addEventListener('change', () => {
+    dragging = false;
+    changed();
+    requestSample();
+    if (id !== 'w' && state.phase !== 'running') refreshGallery();
+  });
+}
+// A slider released on its starting value fires no change event.
+addEventListener('pointerup', () => {
+  if (!dragging) return;
+  dragging = false;
+  requestSample();
+});
+addEventListener('visibilitychange', () => panes.forEach(p => p.pumpSample()));
+
+function setPlaying(on) {
+  state.playing = on;
+  $('playIcon').setAttribute('d', on ? 'M8 5v14M16 5v14' : 'M7 5v14l11-7z');
+}
+function setProgress(p) {
+  setPlaying(false);
+  state.p = p;
+  $('time').value = p;
+  showProgress();
+}
+function showProgress() {
+  $('stepLabel').textContent = `step ${Math.round(state.p * sliderSteps())}/${sliderSteps()}`;
+  redraw();
+  schedDirty = true;
+}
+function play() {
+  if (state.playing) { setPlaying(false); return; }
+  if (state.p >= 1) state.p = 0;
+  setPlaying(true);
+}
+$('playBtn').onclick = play;
+$('time').addEventListener('input', () => setProgress(+$('time').value));
+
+function toggle(key, id) {
+  state.show[key] = !state.show[key];
+  $(id).setAttribute('aria-pressed', state.show[key]);
+  redraw();
+}
+$('tPaths').onclick = () => toggle('paths', 'tPaths');
+$('tField').onclick = () => toggle('field', 'tField');
+
+$('helpBtn').onclick = () => $('help').showModal();
+$('helpClose').onclick = () => $('help').close();
+$('help').addEventListener('click', e => { if (e.target === $('help')) $('help').close(); });
+
+addEventListener('keydown', e => {
+  if ($('help').open) return;
+  const key = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && key === 'z') { e.preventDefault(); undo(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (key === '1') setTool('0');
+  else if (key === '2') setTool('1');
+  else if (key === 'e') setTool('erase');
+  else if (key === '[' || key === ']') $('brush').value = brushRadius() + (key === ']' ? 0.01 : -0.01);
+  else if (key === 't' && !e.repeat && hasData()) toggleTraining();
+  else if (key === 'f') $('tField').click();
+  else if (key === ' ' && !e.target.closest('button, input')) { e.preventDefault(); play(); }
+});
+
+/* ---------------------------------------------------------------- frame loop */
+let underDirty = true, schedDirty = true, lastFrame = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, Math.max(0, (now - lastFrame) / 1000));
+  lastFrame = now;
+
+  if (state.playing) {
+    state.p = Math.min(1, state.p + dt / 3.6);
+    if (state.p >= 1) setPlaying(false);
+    $('time').value = state.p;
+    showProgress();
+  }
+
+  for (const pane of panes) {
+    if (now < pane.morphUntil) {
+      const a = 1 - Math.exp(-dt / (state.phase === 'running' ? 0.22 : 0.13)), shown = pane.shown, goal = pane.goal;
+      for (let k = 0; k < shown.length; k++) shown[k] += (goal[k] - shown[k]) * a;
+      pane.shownMix += (pane.goalMix - pane.shownMix) * a;
+      pane.trailsStale = pane.dirty = true;
+    }
+    if (underDirty) pane.drawUnder();
+    if (schedDirty) pane.drawSchedule();
+    if (pane.dirty) {
+      pane.dirty = false;
+      pane.renderGL();
+      pane.drawOver(now);
+    }
+  }
+  underDirty = schedDirty = false;
+  requestAnimationFrame(frame);
+}
+
+let resizeTimer = 0;
+new ResizeObserver(() => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    redrawDraw();
+    for (const pane of panes) { pane.drawSpark(); pane.tiles.forEach(t => pane.drawTile(t)); }
+    underDirty = schedDirty = true;
+    redraw();
+  }, 30);
+}).observe(document.querySelector('main'));
+
+wChanged();
+mixChanged();
+loadPreset(0);
+stepsChanged();
+footnote();
+for (const pane of panes) { pane.drawSpark(); pane.tiles.forEach(t => pane.drawTile(t)); }
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
