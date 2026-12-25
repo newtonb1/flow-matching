@@ -1,42 +1,125 @@
 import './style.css';
 import { Kernel } from './math/kernel';
 import kernelUrl from './math/kernel.wasm?url';
+import { PARTICLES } from './math/sampler';
+import type { Sampler } from './math/schedule';
 import { TOTAL_STEPS } from './math/trainer';
-import { SamplerPool } from './pool';
+import { WorkerPool } from './pool';
 import { SHAPES } from './shapes';
-import { forgetTarget, hasDrawing, shownDrawing, state, STEP_CHOICES } from './state';
+import { beforeTraining, currentTarget, forgetTarget, hasDrawing, isStale, state, STEP_CHOICES, type Chapter } from './state';
+import { caption, CHAPTERS, NEXT, story } from './tour';
 import { blendRGB, clamp, LIT } from './ui/canvas';
 import { Easel, type Tool } from './ui/easel';
-import { Pane, type PaneEvents } from './ui/pane';
+import { Pane, startingNoise, type PaneEvents } from './ui/pane';
+import { SPEED_STEPS, SpeedChart, stepsToReach, type Sweep } from './ui/speed';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const press = (el: Element, on: boolean) => el.setAttribute('aria-pressed', String(on));
+const setText = (id: string, text: string) => { if ($(id).textContent !== text) $(id).textContent = text; };
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const REPLAY_SECONDS = 3.6;
-const THUMBNAILS_EVERY_MS = 2500;
 
 const kernel = await Kernel.load(await (await fetch(kernelUrl)).arrayBuffer());
-const pool = new SamplerPool();
-const events: PaneEvents = { progress: trainingProgressed, chooseGuidance: w => { $<HTMLInputElement>('w').value = String(w); setGuidance(w); }, redraw };
-const panes = [
-  new Pane('flow', 'Flow matching', 'predicts velocity', kernel, pool, events),
-  new Pane('diffusion', 'Diffusion', 'predicts noise', kernel, pool, events),
-];
+const pool = new WorkerPool();
+const events: PaneEvents = { progress: trainingProgressed, scored: refresh, chooseGuidance: setGuidance, redraw };
+const flow = new Pane('flow', 'Flow matching', 'predicts velocity', kernel, pool, events);
+const diffusion = new Pane('diffusion', 'Diffusion', 'predicts noise', kernel, pool, events);
+const panes = [flow, diffusion];
 const easel = new Easel($<HTMLCanvasElement>('draw'), $('brushRing'), drawingChanged);
+const speedChart = new SpeedChart($<HTMLCanvasElement>('speedChart'), $('speedTip'));
 
 function redraw(): void { for (const pane of panes) pane.dirty = true; }
 function sample(): void { for (const pane of panes) pane.sample(); }
-function refreshThumbnails(): void { for (const pane of panes) pane.refreshThumbnails(); }
+function refreshThumbnails(): void { if (state.chapter === 'explore') for (const pane of panes) pane.refreshThumbnails(); }
+
+/* ---------------------------------------------------------------- chapters */
+for (const [i, { id, name }] of CHAPTERS.entries()) {
+  const b = document.createElement('button');
+  b.innerHTML = `<i>${i + 1}</i><span>${name}</span>`;
+  b.title = name;
+  b.onclick = () => enter(id);
+  $('chapters').append(b);
+}
+
+const place = () => CHAPTERS.findIndex(c => c.id === state.chapter);
+/** The later chapters need something trained to show. */
+const isOpen = (id: Chapter) => id === 'draw' || (id === 'teach' || id === 'train' ? hasDrawing() : !!state.trained);
+
+/** Goes to a chapter and sets the stage for it. */
+function enter(chapter: Chapter): void {
+  if (!isOpen(chapter)) return;
+  state.chapter = chapter;
+  document.querySelector('main')!.dataset.chapter = chapter;
+  for (const el of document.querySelectorAll<HTMLElement>('[data-in]'))
+    el.classList.toggle('away', !el.dataset.in!.split(' ').includes(chapter));
+  $('timeName').textContent = chapter === 'teach' ? 'Mix' : 'Sampling';
+  easel.enabled = chapter === 'draw' || chapter === 'explore';
+  state.probe = null;
+
+  // the tour always shows plain sampling of one class; only Explore changes guidance or blends
+  if (chapter !== 'explore') { state.guidance = 1; state.mix = Math.round(state.mix); state.field = false; state.paths = true; }
+  state.steps = chapter === 'speed' ? 6 : 50;
+  showSettings();
+
+  if (beforeTraining()) for (const pane of panes) pane.showLesson();
+  else sample();
+  for (const pane of panes) pane.drawStill();
+  setProgress(chapter === 'draw' || beforeTraining() && chapter === 'train' ? 0 : 1);
+  if (!calmMotion && chapter === 'teach') play(0.7);
+  if (!calmMotion && (chapter === 'generate' || chapter === 'speed')) play(1);
+  if (chapter === 'speed') void measureSpeed();
+  refreshThumbnails();
+  refresh();
+}
+
+function goOn(): void {
+  const { chapter, phase } = state;
+  if (chapter === 'train' && (phase !== 'done' || isStale())) train();
+  else if (chapter === 'explore') { if (phase === 'running' || phase === 'paused') togglePause(); else train(); }
+  else enter(CHAPTERS[place() + 1].id);
+}
+function goBack(): void { if (place() > 0) enter(CHAPTERS[place() - 1].id); }
+$('nextBtn').onclick = goOn;
+$('backBtn').onclick = goBack;
+
+/** Brings every word and button in line with the state. */
+function refresh(): void {
+  const { chapter, phase } = state, drawn = hasDrawing(), busy = phase === 'running' || phase === 'paused';
+  const step = Math.min(...panes.map(p => p.step)), left = Math.ceil(Math.max(...panes.map(p => p.secondsLeft)));
+  const { headline, lead } = story();
+  setText('headline', headline);
+  setText('lead', lead);
+  for (const pane of panes) pane.setCaption(caption(pane));
+  [...$('chapters').children].forEach((b, i) => {
+    if (i === place()) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
+    (b as HTMLButtonElement).disabled = !isOpen(CHAPTERS[i].id);
+  });
+
+  const next = $<HTMLButtonElement>('nextBtn');
+  next.disabled = !drawn || chapter === 'train' && busy;
+  setText('nextBtn', !flow.supported ? 'WebGL 2 is not available'
+    : chapter === 'explore' ? { idle: 'Train both', running: 'Pause', paused: 'Resume', done: 'Train again' }[phase]
+    : chapter === 'train' && phase === 'running' ? `Training, ${left} s left`
+    : chapter === 'train' && phase === 'paused' ? 'Paused'
+    : chapter === 'train' && (phase !== 'done' || isStale()) ? 'Train both'
+    : NEXT[chapter]);
+  $('backBtn').style.visibility = place() ? 'visible' : 'hidden';
+
+  setText('status', phase === 'idle' ? 'not started' : `step ${step.toLocaleString()}`);
+  $('pauseBtn').hidden = !busy;
+  setText('pauseBtn', phase === 'paused' ? 'Resume' : 'Pause');
+  $('restartBtn').hidden = phase === 'idle';
+  $<HTMLButtonElement>('undoBtn').disabled = !easel.canUndo;
+  $('drawEmpty').hidden = drawn;
+  $('stale').hidden = beforeTraining() || chapter === 'train' || !drawn || !isStale();
+}
 
 /* ---------------------------------------------------------------- drawing */
 function drawingChanged(): void {
   state.version++;
   easel.redraw();
   for (const b of $('presets').children) press(b, false);
-  if (!state.trained && !easel.busy) {      // once trained, the model views keep showing what they learned from
-    forgetTarget();
-    for (const pane of panes) pane.drawStill();
-  }
+  if (beforeTraining() && !easel.busy) for (const pane of panes) { pane.showLesson(); pane.drawStill(); }
   refresh();
 }
 
@@ -62,37 +145,27 @@ $('clearBtn').onclick = () => easel.wipe(0, 1);
 
 /* ---------------------------------------------------------------- training */
 let thumbnailsAt = 0;
+const THUMBNAILS_EVERY_MS = 2500;
 
 function train(): void {
   if (!hasDrawing()) return;
   const [a, b] = state.drawing;
-  // with only one class drawn, ask for that one
-  if (!a.length || !b.length) {
-    const only = a.length ? 0 : 1;
-    $<HTMLInputElement>('mix').value = String(only);
-    setMix(only);
-    for (const pane of panes) pane.setMix(only);
-  }
+  if (!a.length || !b.length) state.mix = a.length ? 0 : 1;      // with one class drawn, ask for that one
   state.phase = 'running';
   state.run++;
   state.trained = { version: state.version, drawing: [a.slice(), b.slice()] };
   forgetTarget();
-  setProgress(1);
+  speedChart.sweep = null;
   thumbnailsAt = performance.now();
-  for (const pane of panes) pane.train([Float32Array.from(a), Float32Array.from(b)]);
-  refresh();
+  for (const pane of panes) { pane.setMix(state.mix); pane.train([Float32Array.from(a), Float32Array.from(b)]); }
+  if (state.chapter === 'explore') { showSettings(); setProgress(1); refresh(); } else enter('train');
 }
 
-function toggleTraining(): void {
-  if (state.phase === 'running') {
-    state.phase = 'paused';
-    for (const pane of panes) pane.pause();
-    sample();
-    refreshThumbnails();
-  } else if (state.phase === 'paused') {
-    state.phase = 'running';
-    for (const pane of panes) pane.resume();
-  } else train();
+function togglePause(): void {
+  const pausing = state.phase === 'running';
+  state.phase = pausing ? 'paused' : 'running';
+  for (const pane of panes) if (pausing) pane.pause(); else pane.resume();
+  if (pausing) { sample(); refreshThumbnails(); }
   refresh();
 }
 
@@ -102,7 +175,7 @@ function trainingProgressed(): void {
       state.phase = 'done';
       sample();
       refreshThumbnails();
-      if (!calmMotion) play();
+      void measureSpeed();
     } else if (performance.now() - thumbnailsAt > THUMBNAILS_EVERY_MS) {
       thumbnailsAt = performance.now();
       refreshThumbnails();
@@ -110,81 +183,93 @@ function trainingProgressed(): void {
   }
   refresh();
 }
-$('trainBtn').onclick = $('ctaBtn').onclick = toggleTraining;
+$('pauseBtn').onclick = togglePause;
 $('restartBtn').onclick = $('staleBtn').onclick = train;
 
-/** Brings buttons and messages in line with the state. */
-function refresh(): void {
-  const { phase, trained, version } = state, drawn = hasDrawing(), active = phase === 'running' || phase === 'paused';
-  $('trainBtn').textContent = { idle: 'Train both', running: 'Pause', paused: 'Resume', done: 'Train again' }[phase];
-  $<HTMLButtonElement>('trainBtn').disabled = !drawn && !active;
-  $('restartBtn').hidden = !active;
-  $<HTMLButtonElement>('undoBtn').disabled = !easel.canUndo;
-  const step = Math.min(...panes.map(p => p.step)), left = Math.max(...panes.map(p => p.secondsLeft));
-  $('status').textContent = phase === 'running' && step ? `${Math.ceil(left)} s left`
-    : phase === 'paused' ? `paused at step ${step.toLocaleString()}`
-    : phase === 'done' ? `${TOTAL_STEPS.toLocaleString()} steps each` : '';
-  $('drawEmpty').hidden = drawn;
-  $('prompt').hidden = !!trained;
-  $<HTMLButtonElement>('ctaBtn').disabled = !drawn;
-  $('promptText').textContent = !panes[0].supported ? 'This browser does not support WebGL 2'
-    : drawn ? 'Both models start as pure noise' : 'Paint a shape first';
-  $('stale').hidden = !(trained && drawn && trained.version !== version);
-  $('footnote').textContent = shownDrawing().every(points => points.length)
-    ? 'Try 6 steps and press play to see the two methods part ways.'
-    : 'Draw both classes to see guidance make a difference.';
+/* ---------------------------------------------------------------- quality at each number of steps */
+let measured = '';
+
+async function measureSpeed(): Promise<void> {
+  const mix = Math.round(state.mix), key = `${state.run}, ${mix}`;
+  if (state.phase !== 'done' || measured === key && speedChart.sweep) { showSpeed(); return; }
+  measured = key;
+  const score = async (pane: Pane, sampler: Sampler) => Promise.all(SPEED_STEPS.map(async steps => {
+    const path = await pool.sample({ weights: pane.weights!, noise: startingNoise, offset: 0, sampler, steps, guidance: 1, mix });
+    return currentTarget().score(path.subarray(path.length - PARTICLES * 2)).match[mix] ?? 0;
+  }));
+  const [euler, ddpm, ddim] = await Promise.all([score(flow, 'euler'), score(diffusion, 'ddpm'), score(diffusion, 'ddim')]);
+  if (measured !== key || `${state.run}, ${mix}` !== key) return;
+  speedChart.sweep = { euler, ddpm, ddim };
+  showSpeed();
+}
+
+function verdict(sweep: Sweep): string {
+  const sampler = state.diffusionSampler, name = sampler.toUpperCase();
+  const bar = Math.floor(Math.min(sweep.euler[0], sweep[sampler][0]) * 100 - 8) / 100;
+  const ours = stepsToReach(bar, sweep.euler), theirs = stepsToReach(bar, sweep[sampler]);
+  if (!ours || !theirs) return '';
+  const ratio = theirs / ours, times = ratio >= 1.95 ? Math.round(ratio) : ratio.toFixed(1);
+  const compare = ratio > 1.05 ? `flow matching is about <b>${times}× faster</b> here` : ratio < 0.95 ? 'diffusion is faster here' : 'the two are level here';
+  return `To reach a match of ${Math.round(bar * 100)}%, flow matching needs <b>${ours} steps</b> and ${name} needs <b>${theirs}</b>, so ${compare}.`;
+}
+
+function showSpeed(): void {
+  speedChart.current = state.steps;
+  speedChart.draw();
+  $('verdict').innerHTML = speedChart.sweep ? verdict(speedChart.sweep) : '';
 }
 
 /* ---------------------------------------------------------------- sampling controls */
-function setGuidance(w: number): void {
-  state.guidance = w;
-  $('wVal').textContent = w.toFixed(1);
-  $('wHint').textContent = w === 0 ? 'ignores class' : w < 1 ? 'weak' : w === 1 ? 'conditional' : w <= 2.5 ? 'guided' : 'extrapolating';
-  for (const pane of panes) pane.markGuidance();
-  settingChanged();
+for (const steps of STEP_CHOICES) {
+  const b = document.createElement('button');
+  b.textContent = String(steps);
+  b.onclick = () => { state.steps = steps; settingChanged(); refreshThumbnails(); };
+  $('steps').append(b);
 }
-
-function setMix(mix: number): void {
-  state.mix = mix;
-  $('mixVal').textContent = mix === 0 ? 'A' : mix === 1 ? 'B' : mix.toFixed(2);
-  $('mixVal').style.color = `rgb(${blendRGB(LIT, mix)})`;
-  settingChanged();
-}
-
-function setSteps(steps: number): void {
-  state.steps = steps;
-  $('stepsVal').textContent = String(steps);
-  settingChanged();
-}
-
-function settingChanged(): void {
-  setProgress(1);
-  sample();
-}
-
-for (const [id, set] of [['w', setGuidance], ['mix', setMix], ['steps', (v: number) => setSteps(STEP_CHOICES[v])]] as const) {
-  const slider = $<HTMLInputElement>(id);
-  slider.oninput = () => set(+slider.value);
-  if (id !== 'w') slider.onchange = () => { if (state.phase !== 'running') refreshThumbnails(); };
-}
+const guidance = $<HTMLInputElement>('w'), mix = $<HTMLInputElement>('mix');
+function setGuidance(w: number): void { state.guidance = w; settingChanged(); }
+guidance.oninput = () => setGuidance(+guidance.value);
+mix.oninput = () => { state.mix = +mix.value; settingChanged(); };
+mix.onchange = refreshThumbnails;
 
 for (const [sampler, title] of [['ddpm', 'Adds fresh noise at every step'], ['ddim', 'Same model, no added noise']] as const) {
   const b = document.createElement('button');
   b.textContent = sampler.toUpperCase();
   b.title = title;
-  press(b, sampler === state.diffusionSampler);
-  b.onclick = () => {
-    state.diffusionSampler = sampler;
-    for (const other of panes[1].tools.children) press(other, other === b);
-    panes[1].dirty = true;
-    panes[1].sample();
-    if (state.phase !== 'running') panes[1].refreshThumbnails();
-  };
-  panes[1].tools.append(b);
+  b.dataset.sampler = sampler;
+  b.onclick = () => { state.diffusionSampler = sampler; settingChanged(); refreshThumbnails(); };
+  diffusion.tools.append(b);
+}
+diffusion.tools.dataset.in = 'generate speed explore';
+
+/** Shows the settings on every control that has one. */
+function showSettings(): void {
+  const { guidance: w, mix: m, steps } = state;
+  guidance.value = String(w);
+  mix.value = String(m);
+  $('wVal').textContent = w.toFixed(1);
+  $('wHint').textContent = w === 0 ? 'ignores class' : w < 1 ? 'weak' : w === 1 ? 'plain' : w <= 2.5 ? 'guided' : 'extrapolating';
+  $('mixVal').textContent = m === 0 ? 'A' : m === 1 ? 'B' : m.toFixed(2);
+  $('mixVal').style.color = `rgb(${blendRGB(LIT, m)})`;
+  for (const b of $('steps').children) press(b, b.textContent === String(steps));
+  for (const b of diffusion.tools.querySelectorAll('button')) press(b, b.dataset.sampler === state.diffusionSampler);
+  press($('tPaths'), state.paths);
+  press($('tField'), state.field);
+  for (const pane of panes) pane.markGuidance();
+  if (state.chapter === 'speed') showSpeed();
+}
+
+function settingChanged(): void {
+  showSettings();
+  if (state.chapter === 'explore') setProgress(1);
+  else { showProgress(state.progress); if (!state.playing && !calmMotion) play(1); }
+  sample();
+  refresh();
 }
 
 /* ---------------------------------------------------------------- playback */
 const time = $<HTMLInputElement>('time');
+let playTo = 1;
 
 function setPlaying(on: boolean): void {
   state.playing = on;
@@ -193,17 +278,22 @@ function setPlaying(on: boolean): void {
 function showProgress(progress: number): void {
   state.progress = progress;
   time.value = String(progress);
-  $('stepLabel').textContent = `step ${Math.round(progress * state.steps)}/${state.steps}`;
+  setText('stepLabel', `step ${Math.round(progress * state.steps)}/${state.steps}`);
   for (const pane of panes) pane.drawSchedule();
   redraw();
 }
 function setProgress(progress: number): void { setPlaying(false); showProgress(progress); }
-function play(): void {
-  if (state.playing) { setPlaying(false); return; }
-  if (state.progress >= 1) showProgress(0);
+function play(to: number): void {
+  playTo = to;
+  if (to === 1 && state.progress >= 1) showProgress(0);
   setPlaying(true);
 }
-$('playBtn').onclick = play;
+function togglePlay(): void {
+  if (state.chapter === 'draw' || state.chapter === 'train') return;
+  if (state.playing) setPlaying(false);
+  else play(state.chapter === 'teach' && state.progress > 0.5 ? 0 : 1);
+}
+$('playBtn').onclick = togglePlay;
 time.oninput = () => setProgress(+time.value);
 
 for (const [id, key] of [['tPaths', 'paths'], ['tField', 'field']] as const)
@@ -217,16 +307,18 @@ help.onclick = e => { if (e.target === help) help.close(); };
 
 addEventListener('keydown', e => {
   if (help.open) return;
-  const key = e.key.toLowerCase();
-  if ((e.ctrlKey || e.metaKey) && key === 'z') { e.preventDefault(); easel.undo(); return; }
+  const key = e.key.toLowerCase(), on = e.target as Element;
+  if ((e.ctrlKey || e.metaKey) && key === 'z') { if (easel.enabled) { e.preventDefault(); easel.undo(); } return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (key === '1') setTool('A');
+  if (key === 'arrowright' && !on.closest('input')) { if (state.chapter !== 'train' && state.chapter !== 'explore' || state.chapter === 'train' && state.phase === 'done') goOn(); }
+  else if (key === 'arrowleft' && !on.closest('input')) goBack();
+  else if (key === ' ' && !on.closest('button, input')) { e.preventDefault(); togglePlay(); }
+  else if (key === 'f' && state.chapter === 'explore') $('tField').click();
+  else if (!easel.enabled) return;
+  else if (key === '1') setTool('A');
   else if (key === '2') setTool('B');
   else if (key === 'e') setTool('erase');
   else if (key === '[' || key === ']') brush.value = String(easel.brush = clamp(easel.brush + (key === ']' ? 0.01 : -0.01), 0.01, 0.12));
-  else if (key === 't' && !e.repeat && !$<HTMLButtonElement>('trainBtn').disabled) toggleTraining();
-  else if (key === 'f') $('tField').click();
-  else if (key === ' ' && !(e.target as Element).closest('button, input')) { e.preventDefault(); play(); }
 });
 document.addEventListener('visibilitychange', sample);
 
@@ -235,9 +327,9 @@ function frame(now: number): void {
   const seconds = clamp((now - last) / 1000, 0, 0.1);
   last = now;
   if (state.playing) {
-    const progress = Math.min(1, state.progress + seconds / REPLAY_SECONDS);
-    if (progress >= 1) setPlaying(false);
-    showProgress(progress);
+    const by = seconds / REPLAY_SECONDS, away = playTo - state.progress;
+    if (Math.abs(away) <= by) setPlaying(false);
+    showProgress(Math.abs(away) <= by ? playTo : state.progress + Math.sign(away) * by);
   }
   for (const pane of panes) pane.frame(now, seconds);
   requestAnimationFrame(frame);
@@ -246,13 +338,10 @@ function frame(now: number): void {
 let resizing = 0;
 new ResizeObserver(() => {
   clearTimeout(resizing);
-  resizing = window.setTimeout(() => { easel.redraw(); for (const pane of panes) pane.drawStill(); }, 30);
+  resizing = window.setTimeout(() => { easel.redraw(); speedChart.draw(); for (const pane of panes) pane.drawStill(); }, 30);
 }).observe(document.querySelector('main')!);
 
-setGuidance(state.guidance);
-setMix(state.mix);
-setSteps(state.steps);
 easel.redraw();
 press($('presets').firstElementChild!, true);
-refresh();
+enter('draw');
 requestAnimationFrame(frame);

@@ -6,9 +6,9 @@ import { PARTICLES } from '../math/sampler';
 import { blend, flowTime, timestep, TIMESTEPS, type Method, type Sampler } from '../math/schedule';
 import { TOTAL_STEPS, type Classes } from '../math/trainer';
 import type { FromWorker, Progress, ToWorker } from '../messages';
-import { newWorker, type SamplerPool } from '../pool';
+import { newWorker, type WorkerPool } from '../pool';
 import { VIEW } from '../scoring';
-import { currentTarget, shownDrawing, state } from '../state';
+import { beforeTraining, currentTarget, shownDrawing, state } from '../state';
 import { arrow, blendRGB, BONE, clamp, clear, LIT, locate, paintDrawing, paintFrame, toX, toY, WELL, type RGB, type Surface } from './canvas';
 import { ParticleView } from './particles';
 
@@ -18,10 +18,13 @@ const THUMBNAILS: [guidance: number, label: string][] =
   [[0, 'ignores the class'], [1, 'ordinary conditional sampling'], [2, 'guided'], [5, 'over-guided']];
 const THUMBNAIL_PARTICLES = 700;
 const GLIDE_MS = 800;
+/** How good a match counts as having learned the drawing. */
+export const PASS_MARK = 0.8;
 const PREVIEW_MS = 120;                  // shortest time between previews while training
 
 /** Both models start from exactly the same noise. */
-const noise = seededNormals(20240611, PARTICLES * 2);
+export const startingNoise = seededNormals(20240611, PARTICLES * 2);
+const noise = startingNoise;
 
 /** A few particles whose whole paths are drawn boldly: those starting nearest to points on a circle. */
 const TRACERS = Array.from({ length: 5 }, (_, k) => {
@@ -45,6 +48,8 @@ interface Thumbnail { guidance: number; button: HTMLButtonElement; canvas: HTMLC
 
 export interface PaneEvents {
   progress(): void;
+  /** A new sample was scored. */
+  scored(): void;
   chooseGuidance(guidance: number): void;
   /** Something shown in both views changed. */
   redraw(): void;
@@ -53,6 +58,13 @@ export interface PaneEvents {
 export class Pane {
   readonly tools: HTMLElement;
   readonly supported: boolean;
+  /** How closely the latest sample matches the class asked for, 0 to 1. */
+  match: number | null = null;
+  /** The training step at which the match first passed PASS_MARK. */
+  passedAt: number | null = null;
+  loss = 0;
+  /** The lowest loss this method could reach on the drawing. */
+  floor: number | null = null;
   step = 0;
   secondsLeft = 0;
   /** Needs redrawing on the next frame. */
@@ -63,15 +75,15 @@ export class Pane {
   private readonly network: Network;
   private readonly particles: ParticleView;
   private readonly thumbnails: Thumbnail[];
-  private trained = false;
-  private weights: Float32Array | null = null;
-  private loss = 0;
+  weights: Float32Array | null = null;
   private curve: [number, number][] = [];
   private lossHover: number | null = null;
 
   // What is on screen glides towards the latest sample, so that updates look continuous.
   private readonly shown = new Float32Array((FRAMES + 1) * PARTICLES * 2);
   private readonly goal = new Float32Array((FRAMES + 1) * PARTICLES * 2);
+  /** Counts changes of what `goal` is for, so that late samples can be told apart. */
+  private epoch = 0;
   private shownMix = 0;
   private goalMix = 0;
   private glideUntil = 0;
@@ -82,12 +94,13 @@ export class Pane {
   private thumbnailRound = 0;
 
   constructor(readonly method: Method, title: string, does: string, kernel: Kernel,
-    private readonly pool: SamplerPool, private readonly events: PaneEvents) {
+    private readonly pool: WorkerPool, private readonly events: PaneEvents) {
     const root = document.getElementById(method)!;
     root.append((document.getElementById('paneTemplate') as HTMLTemplateElement).content.cloneNode(true));
     this.find = selector => root.querySelector(selector)!;
     this.find('h2').textContent = title;
     this.find('.does').textContent = does;
+    this.find('.recipe').textContent = method === 'flow' ? 't·drawing + (1−t)·noise' : '√ᾱ·drawing + √(1−ᾱ)·noise';
     this.tools = this.find('.tools');
     this.network = new Network(kernel, GRID * GRID);
 
@@ -124,14 +137,17 @@ export class Pane {
 
   /* ------------------------------------------------------------ training */
   train(data: Classes): void {
-    this.trained = true;
     this.step = this.loss = this.secondsLeft = 0;
+    this.floor = this.match = this.passedAt = null;
     this.curve = [];
     this.weights = null;
+    this.epoch++;
     this.thumbnailRound++;
     for (const t of this.thumbnails) t.ends = null;
     this.find('.readout').hidden = true;
     this.send({ type: 'train', run: state.run, method: this.method, data });
+    const { run } = state;
+    void this.pool.lossFloor(this.method, data).then(loss => { if (run === state.run) { this.floor = loss; this.drawLoss(); } });
     this.drawStill();
   }
 
@@ -151,29 +167,62 @@ export class Pane {
     this.events.progress();
   }
 
+  /* ------------------------------------------------------------ lesson */
+  /**
+   * Shows training examples instead of samples: each particle is a point of the drawing,
+   * travelling to its noise position along the route this method mixes them.
+   */
+  showLesson(): void {
+    this.epoch++;
+    const [a, b] = state.drawing, ofA = this.lessonA();
+    for (let f = 0; f <= FRAMES; f++) {
+      const [signal, spread] = blend(this.method, f / FRAMES);
+      for (let i = 0; i < PARTICLES; i++) {
+        const points = i < ofA ? a : b, j = (i * 7919) % (points.length / 2 || 1) * 2, out = (f * PARTICLES + i) * 2;
+        this.goal[out] = signal * (points[j] ?? 0) + spread * noise[i * 2];
+        this.goal[out + 1] = signal * (points[j + 1] ?? 0) + spread * noise[i * 2 + 1];
+      }
+    }
+    this.glideUntil = performance.now() + GLIDE_MS;
+    this.find('.readout').hidden = true;
+  }
+
+  /** How many of the particles in a lesson belong to class A. */
+  private lessonA(): number {
+    const [a, b] = state.drawing;
+    return !b.length ? PARTICLES : !a.length ? 0 : PARTICLES / 2;
+  }
+
+  setCaption(html: string): void {
+    const caption = this.find('.caption');
+    if (caption.innerHTML !== html) caption.innerHTML = html;
+  }
+
   /* ------------------------------------------------------------ sampling */
   /** Asks for a fresh sample. Requests made while one is being drawn collapse into the latest. */
   sample(): void { this.wanted = true; void this.drawSample(); }
 
   private async drawSample(): Promise<void> {
-    if (!this.wanted || this.sampling || document.hidden || !this.weights) return;
+    if (!this.wanted || this.sampling || document.hidden || !this.weights || beforeTraining()) return;
     const now = performance.now();
     if (state.phase === 'running' && now - this.sampledAt < PREVIEW_MS) return;   // the next progress message asks again
     this.wanted = false;
     this.sampling = true;
     this.sampledAt = now;
-    const { run, guidance, mix, steps } = state, { weights, sampler } = this;
+    const { guidance, mix, steps } = state, { weights, sampler, epoch, step } = this;
     const parts = Math.max(1, Math.floor(this.pool.size / 2)), share = Math.ceil(PARTICLES / parts);
     await Promise.all(Array.from({ length: parts }, async (_, part) => {
       const offset = part * share, some = noise.slice(offset * 2, (offset + share) * 2);
-      const path = await this.pool.run({ weights, noise: some, offset, sampler, steps, guidance, mix }, true);
-      if (run === state.run) this.accept(path, offset, some.length / 2, steps);
+      const path = await this.pool.sample({ weights, noise: some, offset, sampler, steps, guidance, mix }, true);
+      if (epoch === this.epoch) this.accept(path, offset, some.length / 2, steps);
     }));
     this.sampling = false;
-    if (run === state.run) {
+    if (epoch === this.epoch) {
       this.goalMix = mix;
       this.glideUntil = performance.now() + GLIDE_MS;
       this.showScore(mix);
+      if (this.passedAt === null && this.match !== null && this.match >= PASS_MARK) this.passedAt = step;
+      this.events.scored();
     }
     void this.drawSample();
   }
@@ -187,6 +236,13 @@ export class Pane {
     }
   }
 
+  /** The loss to quote: once training is over, the average of its last stretch rather than its last wobble. */
+  private get settledLoss(): number {
+    if (this.step < TOTAL_STEPS) return this.loss;
+    const end = this.curve.filter(([step]) => step > TOTAL_STEPS - 1200);
+    return end.reduce((sum, [, loss]) => sum + loss, 0) / end.length;
+  }
+
   private showScore(mix: number): void {
     const { on, match } = currentTarget().score(this.goal.subarray(FRAMES * PARTICLES * 2)), drawing = shownDrawing();
     this.find('.readout').hidden = false;
@@ -196,14 +252,15 @@ export class Pane {
     this.find('.onB').textContent = percent(on[1]);
     // a match only means something against a single class
     const wanted = mix === 0 ? match[0] : mix === 1 ? match[1] : null;
-    this.find('.match').textContent = wanted === null ? '' : `match ${percent(wanted)}`;
+    this.match = wanted;
+    this.find('.match').textContent = wanted === null ? '' : `${percent(wanted)} match`;
   }
 
   refreshThumbnails(): void {
     if (!this.weights) return;
     const round = ++this.thumbnailRound, { weights, sampler } = this, { mix, steps } = state;
     for (const t of this.thumbnails) {
-      void this.pool.run({ weights, noise: noise.slice(0, THUMBNAIL_PARTICLES * 2), offset: 0, sampler, steps, guidance: t.guidance, mix }).then(path => {
+      void this.pool.sample({ weights, noise: noise.slice(0, THUMBNAIL_PARTICLES * 2), offset: 0, sampler, steps, guidance: t.guidance, mix }).then(path => {
         if (round !== this.thumbnailRound) return;
         t.ends = path.slice(path.length - THUMBNAIL_PARTICLES * 2);
         t.mix = mix;
@@ -220,8 +277,10 @@ export class Pane {
 
   /* ------------------------------------------------------------ drawing */
   frame(now: number, seconds: number): void {
-    if (now < this.glideUntil) {
-      const a = 1 - Math.exp(-seconds / 0.13), { shown, goal } = this;
+    if (this.glideUntil) {
+      const { shown, goal } = this, arrived = now >= this.glideUntil;
+      const a = arrived ? 1 : 1 - Math.exp(-seconds / 0.13);
+      if (arrived) this.glideUntil = 0;
       for (let k = 0; k < shown.length; k++) shown[k] += (goal[k] - shown[k]) * a;
       this.shownMix += (this.goalMix - this.shownMix) * a;
       this.particles.positionsChanged();
@@ -229,11 +288,13 @@ export class Pane {
     }
     if (!this.dirty) return;
     this.dirty = false;
+    const lesson = state.chapter === 'teach', idle = beforeTraining() && !lesson, ofA = this.lessonA();
     this.particles.draw({
-      color: this.trained ? blendRGB(LIT, this.shownMix) : [168, 161, 145],
-      idle: !this.trained,
+      groups: lesson ? [{ color: LIT[0], count: ofA }, { color: LIT[1], count: PARTICLES - ofA }]
+        : [{ color: idle ? [168, 161, 145] : blendRGB(LIT, this.shownMix), count: PARTICLES }],
+      idle,
       // 2,000 random walks overlap into haze and say nothing that the bold paths do not
-      paths: state.paths && this.sampler !== 'ddpm',
+      paths: state.paths && this.sampler !== 'ddpm' && !lesson,
       progress: state.progress,
     });
     this.drawOver();
@@ -272,7 +333,7 @@ export class Pane {
   /** The baseline spans the whole of training, so the length of the line doubles as progress. */
   private drawLoss(): void {
     const { ctx, W, H, dpr } = clear(this.find('canvas.spark')), tip = this.find('.tip');
-    this.find('.lossCap').textContent = this.step ? `loss ${this.loss.toFixed(3)}` : 'loss –';
+    this.find('.lossCap').textContent = this.step ? `loss ${this.settledLoss.toFixed(2)}${this.floor === null ? '' : ` ┄ lowest possible ${this.floor.toFixed(2)}`}` : 'loss –';
     ctx.fillStyle = `rgba(${BONE},0.16)`;
     ctx.fillRect(0, H - dpr, W, dpr);
     tip.hidden = true;
@@ -281,6 +342,13 @@ export class Pane {
     const X = (step: number) => step / TOTAL_STEPS * W, Y = (loss: number) => H - 2 * dpr - loss / most * (H - 5 * dpr);
     ctx.fillStyle = `rgba(${BONE},0.6)`;
     ctx.fillRect(0, H - dpr, X(this.step), dpr);
+    if (this.floor !== null) {
+      ctx.setLineDash([4 * dpr, 3 * dpr]);
+      ctx.strokeStyle = `rgba(${BONE},0.5)`;
+      ctx.lineWidth = dpr;
+      ctx.beginPath(); ctx.moveTo(0, Y(this.floor)); ctx.lineTo(W, Y(this.floor)); ctx.stroke();
+      ctx.setLineDash([]);
+    }
     ctx.strokeStyle = ctx.fillStyle = `rgb(${BONE})`;
     ctx.lineWidth = 1.4 * dpr;
     ctx.lineJoin = 'round';
@@ -316,7 +384,8 @@ export class Pane {
 
   private drawOver(): void {
     const surface = clear(this.find('canvas.over'));
-    if (!this.weights) return;
+    if (state.chapter === 'teach') { this.drawAnswers(surface); return; }
+    if (!this.weights || beforeTraining()) return;
     const p = Math.min(state.progress, 0.96);           // just before the end, where there is still something to predict
     if (state.field) this.drawField(surface, p);
     if (state.paths) this.drawTracers(surface);
@@ -352,6 +421,30 @@ export class Pane {
       const reach = cell * 0.8 * Math.tanh(size / 1.4) / 2, dx = vx / size * reach, dy = -vy / size * reach;
       const x = toX(gridPoints[i * 2], W), y = toY(gridPoints[i * 2 + 1], W);
       arrow(ctx, x - dx, y - dy, x + dx, y + dy, `rgba(${BONE},${0.1 + 0.38 * Math.tanh(size / 1.6)})`, dpr, 4.5 * dpr);
+    }
+  }
+
+  /** For a few training examples: the route from noise to drawing, and the answer the model should give. */
+  private drawAnswers({ ctx, W, dpr }: Surface): void {
+    const [signal, spread] = blend(this.method, state.progress), flow = this.method === 'flow', bone = `rgb(${BONE})`;
+    for (const i of TRACERS) {
+      const X = (f: number) => toX(this.shown[(f * PARTICLES + i) * 2], W), Y = (f: number) => toY(this.shown[(f * PARTICLES + i) * 2 + 1], W);
+      ctx.strokeStyle = `rgba(${BONE},0.3)`;
+      ctx.lineWidth = 1.2 * dpr;
+      ctx.beginPath();
+      for (let f = 0; f <= FRAMES; f++) ctx.lineTo(X(f), Y(f));
+      ctx.stroke();
+      ctx.beginPath(); ctx.arc(X(0), Y(0), 2.8 * dpr, 0, 6.2832); ctx.stroke();
+      ctx.fillStyle = `rgba(${BONE},0.6)`;
+      ctx.beginPath(); ctx.arc(X(FRAMES), Y(FRAMES), 2.4 * dpr, 0, 6.2832); ctx.fill();
+      const last = (FRAMES * PARTICLES + i) * 2, dx = this.shown[last], dy = this.shown[last + 1], ex = noise[i * 2], ey = noise[i * 2 + 1];
+      const x = toX(signal * dx + spread * ex, W), y = toY(signal * dy + spread * ey, W), unit = 0.36 * (toX(1, W) - toX(0, W));
+      const [ax, ay] = flow ? [dx - ex, dy - ey] : [ex, ey];     // velocity, or the noise that was added
+      arrow(ctx, x, y, x + ax * unit, y - ay * unit, bone, 2.2 * dpr, 9 * dpr);
+      ctx.fillStyle = bone;
+      ctx.strokeStyle = WELL;
+      ctx.lineWidth = 1.3 * dpr;
+      ctx.beginPath(); ctx.arc(x, y, 3.6 * dpr, 0, 6.2832); ctx.fill(); ctx.stroke();
     }
   }
 

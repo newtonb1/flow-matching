@@ -6,7 +6,7 @@ test('diffusion ends as almost pure noise', () => {
   expect(alphaBar[TIMESTEPS]).toBeLessThan(1e-4);
 });
 
-test.each([4, 6, 10, 20, 24, 50])('%i sampling steps never repeat a timestep', steps => {
+test.each([4, 6, 8, 10, 14, 20, 30, 50])('%i sampling steps never repeat a timestep', steps => {
   const visited = Array.from({ length: steps + 1 }, (_, s) => timestep(s / steps));
   expect(visited[0]).toBe(TIMESTEPS);
   expect(visited[steps]).toBe(0);

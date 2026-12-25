@@ -2,7 +2,16 @@
 
 Draw a shape and watch two generative methods learn it side by side: **flow matching** and **diffusion** (DDPM, or DDIM sampling of the same model). Both use the same small network, the same data and the same starting noise, so the differences you see come from the method.
 
-Everything runs in the browser. There is no server and nothing to download at run time.
+It is laid out as a short tour, one idea per screen:
+
+1. **Draw** something to learn.
+2. **Teach**: the drawing dissolves into noise, and each model is asked a different question about the mix.
+3. **Train** both at once. Each loss settles on the lowest its question allows.
+4. **Generate**: smooth paths against jumpy ones.
+5. **Speed**: cut the number of steps and see which method holds up.
+6. **Explore**: every control, including guidance.
+
+Move with the buttons or the arrow keys. Everything runs in the browser. There is no server and nothing to download at run time.
 
 ## Run it
 
@@ -28,6 +37,8 @@ Push to GitHub, then set **Settings → Pages → Source** to **GitHub Actions**
 | `src/math/schedule.ts` | the noise schedule and the timing of sampling steps |
 | `src/math/network.ts` | the network, its gradients and Adam |
 | `assembly/index.ts` | the matrix arithmetic, compiled to WebAssembly |
+| `src/math/floor.ts` | the lowest loss each method could reach on a drawing |
+| `src/tour.ts` | the words of the tour |
 | `src/worker.ts` | training and sampling off the page's thread |
 | `src/ui/`, `src/main.ts` | drawing, charts and controls |
 
@@ -35,4 +46,5 @@ Push to GitHub, then set **Settings → Pages → Source** to **GitHub Actions**
 
 - **Sampling steps are bunched towards the end** for both methods. With even spacing, diffusion does much worse at low step counts, which would make the comparison unfair.
 - **Training is paced to about 12 seconds**, slowly at first, because most of what there is to see happens in the first few hundred steps. Change `PACE_SECONDS` in `src/worker.ts`.
-- **The two losses are not comparable.** One measures error in velocity, the other error in noise.
+- **The two losses are not comparable.** One measures error in velocity, the other error in noise. The dashed line on each chart is its own lowest possible value.
+- **This is a small 2D example, not a benchmark.** Much of the gap at low step counts comes from the noise schedule and the sampler, and more advanced diffusion samplers narrow it.

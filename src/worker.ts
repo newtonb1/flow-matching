@@ -1,4 +1,5 @@
 // Runs off the page's thread. One worker trains each model; a few more draw samples.
+import { lossFloor } from './math/floor';
 import { Kernel } from './math/kernel';
 import kernelUrl from './math/kernel.wasm?url';
 import { ParticleSampler } from './math/sampler';
@@ -14,7 +15,7 @@ const PACE_SECONDS = 12;
 const allowedSteps = (seconds: number) => Math.min(TOTAL_STEPS, Math.ceil(TOTAL_STEPS * (seconds / PACE_SECONDS) ** 2));
 
 const kernel = fetch(kernelUrl).then(r => r.arrayBuffer()).then(bytes => Kernel.load(bytes));
-const send = (message: FromWorker, transfer: Transferable[]) => postMessage(message, { transfer });
+const send = (message: FromWorker, transfer: Transferable[] = []) => postMessage(message, { transfer });
 
 let trainer: Trainer | undefined;
 let sampler: ParticleSampler | undefined;
@@ -39,6 +40,10 @@ function slice(): void {
 }
 
 self.onmessage = async ({ data: message }: MessageEvent<ToWorker>) => {
+  if (message.type === 'floor') {
+    send({ type: 'floor', loss: lossFloor(message.method, message.data) });
+    return;
+  }
   const k = await kernel;
   if (message.type === 'sample') {
     sampler ??= new ParticleSampler(k);

@@ -2,10 +2,14 @@ import type { Sampler } from './math/schedule';
 import { SHAPES, type Drawing } from './shapes';
 import { Target } from './scoring';
 
-export const STEP_CHOICES = [4, 6, 10, 20, 50];
+export const STEP_CHOICES = [50, 20, 10, 6, 4];
+
+/** The tour, in order. */
+export type Chapter = 'draw' | 'teach' | 'train' | 'generate' | 'speed' | 'explore';
 
 /** Everything the user can change, shared by both model views. */
 export const state = {
+  chapter: 'draw' as Chapter,
   drawing: SHAPES[0].make() as Drawing,
   /** Goes up whenever the drawing changes, to notice that training is out of date. */
   version: 0,
@@ -28,9 +32,11 @@ export const state = {
 };
 
 export const hasDrawing = () => state.drawing.some(points => points.length > 0);
-/** What the models on screen learned from; before training, the current drawing. */
-export const shownDrawing = (): Drawing => state.trained?.drawing ?? state.drawing;
+/** The first two chapters are about the current drawing; after that, about what the models learned from. */
+export const beforeTraining = () => state.chapter === 'draw' || state.chapter === 'teach' || !state.trained;
+export const shownDrawing = (): Drawing => beforeTraining() ? state.drawing : state.trained!.drawing;
+export const isStale = () => !!state.trained && state.trained.version !== state.version;
 
 let target: Target | undefined;
 export const forgetTarget = () => { target = undefined; };
-export const currentTarget = () => target ??= new Target(shownDrawing());
+export const currentTarget = () => target ??= new Target(state.trained?.drawing ?? state.drawing);

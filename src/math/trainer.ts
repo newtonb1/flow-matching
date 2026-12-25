@@ -8,7 +8,7 @@ export const BATCH = 256;
 const LEARNING_RATE = 1e-2;
 const AVERAGE_DECAY = 0.995;
 /** How often the class is hidden in training, so that guidance has an unconditional model to push away from. */
-const HIDE_CLASS = 0.1;
+export const HIDE_CLASS = 0.1;
 
 /** Points of each class, as x, y, x, y, … */
 export type Classes = [Float32Array, Float32Array];

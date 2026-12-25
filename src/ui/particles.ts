@@ -6,7 +6,8 @@ interface Program { program: WebGLProgram; uniform: Record<string, WebGLUniformL
 interface Vertices { array: WebGLVertexArrayObject; buffer: WebGLBuffer }
 
 export interface Look {
-  color: RGB;
+  /** Consecutive runs of particles, each in its own colour. */
+  groups: { color: RGB; count: number }[];
   /** Not trained yet: dimmer, and without paths. */
   idle: boolean;
   paths: boolean;
@@ -66,7 +67,7 @@ export class ParticleView {
     this.pathsStale = true;
   }
 
-  draw({ color, idle, paths, progress }: Look): void {
+  draw({ groups, idle, paths, progress }: Look): void {
     const { gl, canvas, count, frames, positions, heads } = this;
     if (!gl) return;
     const dpr = pixelRatio(), size = Math.max(1, Math.round(canvas.clientWidth * dpr));
@@ -75,7 +76,7 @@ export class ParticleView {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
-    const [r, g, b] = color.map(v => v / 255), head = progress * frames, unit = size / 600;
+    const [r, g, b] = groups[0].color.map(v => v / 255), head = progress * frames, unit = size / 600;
 
     if (paths && !idle && head > 0.5) {
       const { program, uniform } = this.lines;
@@ -103,16 +104,22 @@ export class ParticleView {
     gl.bindVertexArray(this.headVertices.array);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.headVertices.buffer);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, heads);
+    const inGroups = (alpha: number) => {
+      let first = 0;
+      for (const { color, count: some } of groups) {
+        gl.uniform4f(uniform.color, color[0] / 255, color[1] / 255, color[2] / 255, alpha);
+        gl.drawArrays(gl.POINTS, first, some);
+        first += some;
+      }
+    };
     gl.blendFunc(gl.ONE, gl.ONE);                                  // faint halo
     gl.uniform1f(uniform.size, 9 * unit);
     gl.uniform1f(uniform.soft, 1);
-    gl.uniform4f(uniform.color, r, g, b, idle ? 0.015 : 0.035);
-    gl.drawArrays(gl.POINTS, 0, count);
+    inGroups(idle ? 0.015 : 0.035);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);                  // crisp core
     gl.uniform1f(uniform.size, Math.max(2, 3.4 * unit));
     gl.uniform1f(uniform.soft, 0.5);
-    gl.uniform4f(uniform.color, r, g, b, idle ? 0.55 : 0.9);
-    gl.drawArrays(gl.POINTS, 0, count);
+    inGroups(idle ? 0.55 : 0.9);
     gl.bindVertexArray(null);
   }
 }

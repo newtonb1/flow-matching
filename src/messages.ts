@@ -7,7 +7,8 @@ export type ToWorker =
   | { type: 'train'; run: number; method: Method; data: Classes }
   | { type: 'pause' }
   | { type: 'resume' }
-  | { type: 'sample'; request: SampleRequest };
+  | { type: 'sample'; request: SampleRequest }
+  | { type: 'floor'; method: Method; data: Classes };
 
 export interface Progress {
   type: 'progress';
@@ -20,4 +21,4 @@ export interface Progress {
   weights: Float32Array<ArrayBuffer>;
 }
 
-export type FromWorker = Progress | { type: 'sampled'; path: Float32Array<ArrayBuffer> };
+export type FromWorker = Progress | { type: 'sampled'; path: Float32Array<ArrayBuffer> } | { type: 'floor'; loss: number };

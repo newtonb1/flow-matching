@@ -11,15 +11,25 @@
 <div class="app">
 <header>
   <h1>Flow Matching Lab</h1>
-  <p>Flow matching and diffusion, trained side by side on your drawing.</p>
-  <button id="helpBtn" class="outline">How it works</button>
+  <nav id="chapters" aria-label="Chapters"></nav>
+  <button id="helpBtn" class="outline">Details</button>
 </header>
 
+<div id="story">
+  <div aria-live="polite">
+    <p id="headline"></p>
+    <p id="lead"></p>
+  </div>
+  <button id="backBtn" title="Previous (←)">Back</button>
+  <button id="nextBtn" class="solid"></button>
+</div>
+
+<!-- data-in lists the chapters in which something is shown -->
 <main>
   <section id="target">
     <div class="title">
-      <h2>Target</h2>
-      <div class="tools">
+      <h2>Drawing</h2>
+      <div class="tools" data-in="draw explore">
         <div id="tools" role="group" aria-label="Drawing tool">
           <button data-tool="A" aria-pressed="true" title="Paint class A (1)"><span class="dot a"></span>A</button>
           <button data-tool="B" aria-pressed="false" title="Paint class B (2)"><span class="dot b"></span>B</button>
@@ -30,13 +40,13 @@
       </div>
     </div>
     <div class="stage">
-      <canvas id="draw" aria-label="Drawing canvas for target points"></canvas>
+      <canvas id="draw" aria-label="Drawing canvas"></canvas>
       <div id="brushRing"></div>
       <div class="empty" id="drawEmpty" hidden>Drag to paint, or pick an example below.</div>
     </div>
     <div class="rows">
-      <div class="row"><span class="k">Examples</span><div id="presets"></div></div>
-      <div class="row"><span class="k">Brush</span><div>
+      <div class="row" data-in="draw explore"><span class="k">Examples</span><div id="presets"></div></div>
+      <div class="row" data-in="draw explore"><span class="k">Brush</span><div>
         <input id="brush" type="range" min="0.01" max="0.12" step="0.002" value="0.026" aria-label="Brush size">
         <span class="hint" style="margin-left:auto">Clear</span>
         <span style="display:flex">
@@ -45,44 +55,47 @@
           <button id="clearBtn" title="Clear everything">All</button>
         </span>
       </div></div>
-      <div class="row"><span class="k">Train</span><div>
-        <button id="trainBtn" class="solid">Train both</button>
+      <div class="row" data-in="train"><span class="k">Training</span><div>
+        <span class="num" id="status" role="status"></span>
+        <button id="pauseBtn" class="outline" hidden>Pause</button>
         <button id="restartBtn" hidden title="Start over with the current drawing">Restart</button>
-        <span class="hint" id="status" role="status"></span>
       </div></div>
-      <p class="footnote" id="footnote"></p>
+      <div class="row" data-in="teach generate speed explore"><span class="k" id="timeName">Sampling</span><div>
+        <button id="playBtn" title="Play (Space)" aria-label="Play" style="margin-left:-9px"><svg class="ico" viewBox="0 0 24 24"><path id="playIcon" d="M7 5v14l11-7z"/></svg></button>
+        <span class="hint" data-in="teach">noise</span>
+        <input id="time" type="range" min="0" max="1" step="0.001" value="1" aria-label="From noise to drawing">
+        <span class="hint" data-in="teach">drawing</span>
+        <span class="num" id="stepLabel" data-in="generate speed explore"></span>
+        <span style="display:flex; gap:4px" data-in="explore">
+          <button id="tPaths" aria-pressed="true" title="Show the paths of a few dots">Paths</button>
+          <button id="tField" aria-pressed="false" title="Show which way dots are pushed (F)">Field</button>
+        </span>
+      </div></div>
+      <div class="row" data-in="speed explore"><span class="k">Steps</span><div id="steps" role="group" aria-label="Number of sampling steps"></div></div>
+      <div class="row" data-in="explore"><span class="k">Guidance</span><div>
+        <input id="w" type="range" min="0" max="5" step="0.1" value="1" aria-label="Guidance weight w">
+        <span class="hint" id="wHint"></span>
+        <span class="num" id="wVal">1.0</span>
+      </div></div>
+      <div class="row" data-in="explore"><span class="k">Class</span><div>
+        <input id="mix" type="range" min="0" max="1" step="0.01" value="0" aria-label="Class, from A to B">
+        <span class="num" id="mixVal">A</span>
+      </div></div>
+      <p class="note" data-in="train">Held equal: the network, the drawing, the number of steps and the starting dots.</p>
+      <p class="note" data-in="teach">The arrows are the answers each model is trained to give, shown for five dots.</p>
+      <p class="note" data-in="generate">Five dots are traced. An open circle marks where each one starts.</p>
+      <p class="note" data-in="speed" id="verdict"></p>
     </div>
   </section>
 
   <section id="flow" aria-label="Flow matching"></section>
   <section id="diffusion" aria-label="Diffusion"></section>
 
-  <section id="controls" class="rows">
-    <div class="row"><span class="k">Sampling</span><div>
-      <button id="playBtn" title="Replay sampling from noise (Space)" aria-label="Play sampling" style="margin-left:-9px"><svg class="ico" viewBox="0 0 24 24"><path id="playIcon" d="M7 5v14l11-7z"/></svg></button>
-      <input id="time" type="range" min="0" max="1" step="0.001" value="1" aria-label="Sampling progress, from noise to data">
-      <span class="num" id="stepLabel"></span>
-      <span style="display:flex; gap:4px">
-        <button id="tPaths" aria-pressed="true" title="Show particle paths">Paths</button>
-        <button id="tField" aria-pressed="false" title="Show the direction field (F)">Field</button>
-      </span>
-    </div></div>
-    <div class="row"><span class="k">Steps</span><div>
-      <input id="steps" type="range" min="0" max="4" step="1" value="4" aria-label="Number of sampling steps">
-      <span class="num" id="stepsVal">50</span>
-    </div></div>
-    <div class="row"><span class="k">Guidance</span><div>
-      <input id="w" type="range" min="0" max="5" step="0.1" value="1" aria-label="Guidance weight w">
-      <span class="hint" id="wHint"></span>
-      <span class="num" id="wVal">1.0</span>
-    </div></div>
-    <div class="row"><span class="k">Class</span><div>
-      <input id="mix" type="range" min="0" max="1" step="0.01" value="0" aria-label="Class, from A to B">
-      <span class="num" id="mixVal">A</span>
-    </div></div>
+  <section id="speed" data-in="speed" aria-label="Quality at each number of steps">
+    <canvas id="speedChart"></canvas>
+    <div class="tip" id="speedTip" hidden></div>
   </section>
 
-  <div class="overlay" id="prompt"><span id="promptText"></span><button class="solid" id="ctaBtn">Train both</button></div>
   <div class="overlay" id="stale" hidden><span>Drawing changed since training</span><button id="staleBtn" class="outline">Retrain</button></div>
 </main>
 </div>
@@ -92,31 +105,32 @@
   <div class="stage">
     <canvas class="under"></canvas>
     <canvas class="gl"></canvas>
-    <canvas class="over" aria-label="Sampled particles. Hover to compare the two models at a point."></canvas>
-    <div class="readout" hidden title="Share of particles ending on each drawing, and how closely their density matches it">
-      <span class="readA"><span class="dot a"></span><span class="onA"></span></span>
-      <span class="readB"><span class="dot b"></span><span class="onB"></span></span>
-      <span class="dim">on shape</span>
+    <canvas class="over" aria-label="Dots generated by this model. Hover to compare the two models at a point."></canvas>
+    <div class="readout" hidden title="Share of dots ending on each drawing, and how closely their density matches it">
+      <span class="readA" data-in="explore"><span class="dot a"></span><span class="onA"></span></span>
+      <span class="readB" data-in="explore"><span class="dot b"></span><span class="onB"></span></span>
+      <span class="dim" data-in="explore">on shape</span>
       <span class="match"></span>
     </div>
   </div>
-  <div class="meters">
-    <div class="meter">
+  <p class="caption" data-in="draw teach train generate speed"></p>
+  <div class="meters" data-in="teach train explore">
+    <div class="meter" data-in="train explore">
       <canvas class="spark" aria-label="Training loss"></canvas>
       <span class="cap lossCap">loss –</span>
       <div class="tip" hidden></div>
     </div>
-    <div class="meter" title="How much of each particle is signal (solid) and noise (dashed) over the sampling run">
-      <canvas class="sched" aria-label="Signal and noise over the sampling run"></canvas>
-      <span class="cap"><b>— signal</b> ┄ noise</span>
+    <div class="meter" data-in="teach explore" title="How much of the mix is drawing (solid) and noise (dashed)">
+      <canvas class="sched" aria-label="Drawing and noise in the mix"></canvas>
+      <span class="cap"><b>— drawing</b> ┄ noise<span class="recipe" data-in="teach"></span></span>
     </div>
   </div>
-  <div class="tiles"></div>
+  <div class="tiles" data-in="explore"></div>
 </template>
 
 <dialog id="help">
-  <div class="head"><h1>How it works</h1><button id="helpClose" class="outline">Close</button></div>
-  <p>Paint two classes of points. Two tiny networks of the same shape learn to turn the same random noise into your drawing, by two different routes.</p>
+  <div class="head"><h1>Details</h1><button id="helpClose" class="outline">Close</button></div>
+  <p>Two small, identical networks learn to turn the same random dots into your drawing, by two different routes.</p>
   <table>
     <tr><th></th><th>Flow matching</th><th>Diffusion (DDPM)</th></tr>
     <tr><td>Training input</td><td><code>t·data + (1−t)·noise</code></td><td><code>√ᾱ·data + √(1−ᾱ)·noise</code></td></tr>
@@ -126,14 +140,17 @@
   <p><b>DDIM</b> samples the same trained diffusion model without the fresh noise.</p>
   <h2>Guidance</h2>
   <p>The class is hidden 10% of the time in training. Both models are then guided the same way, <code>null + w·(class − null)</code>. <code>w = 0</code> ignores the class, <code>1</code> is ordinary conditional sampling, and higher values extrapolate.</p>
-  <h2>Reading it</h2>
-  <p><b>On shape</b> is the share of particles ending on each drawing. <b>Match</b> compares their density with the drawing's. The small squares show match at <code>w</code> = 0, 1, 2 and 5. The two loss curves measure different things, so compare their shapes, not their values.</p>
-  <h2>Things to try</h2>
-  <p>Set <b>Steps</b> to 6 and press play. Switch diffusion to <b>DDIM</b>. Hover over either model: both show arrows at the same point for no class, your class, and guided. Diffusion's arrows point against the predicted noise. The open ring is each model's guess of where that point will end up.</p>
+  <h2>Reading the numbers</h2>
+  <p><b>Match</b> compares the density of the dots with the drawing's: 100% would be identical. <b>On shape</b> is the share of dots that end on each colour. In Explore, the small squares show the match at guidance <code>w</code> = 0, 1, 2 and 5.</p>
+  <p><b>Loss</b> cannot be compared between the two, because each model answers a different question. Many different pairs of drawing and noise give the same mix, so some error is unavoidable. The dashed line is that lowest possible loss, worked out from the drawing itself.</p>
+  <h2>How general is this?</h2>
+  <p>The two methods are close relatives, and much of the gap at low step counts comes from the noise schedule and the sampler. <b>DDIM</b> narrows it here, and more advanced diffusion samplers narrow it further. This is a small 2D example, not a benchmark.</p>
+  <h2>The arrows in Explore</h2>
+  <p>Hover over either model to see its prediction at that spot in both: with no class, with your class, and guided. Diffusion's arrows point against the predicted noise. The open ring is where the model thinks that spot will end up.</p>
   <h2>Setup</h2>
   <p>Each network has 3 layers of 64 units and is given sines and cosines of position and time. Each trains for 6,000 steps, shown slowly at first because the early steps change the most. Diffusion uses a linear noise schedule over 1,000 timesteps. Both samplers take their steps at the same moments, closer together near the end.</p>
   <h2>Shortcuts</h2>
-  <p><kbd>1</kbd> <kbd>2</kbd> class · <kbd>E</kbd> eraser · <kbd>[</kbd> <kbd>]</kbd> brush · <kbd>Ctrl/⌘ Z</kbd> undo · <kbd>T</kbd> train · <kbd>Space</kbd> play · <kbd>F</kbd> field</p>
+  <p><kbd>←</kbd> <kbd>→</kbd> chapters · <kbd>1</kbd> <kbd>2</kbd> class · <kbd>E</kbd> eraser · <kbd>[</kbd> <kbd>]</kbd> brush · <kbd>Ctrl/⌘ Z</kbd> undo · <kbd>Space</kbd> play · <kbd>F</kbd> field</p>
 </dialog>
 
 <script type="module" src="/src/main.ts"></script>

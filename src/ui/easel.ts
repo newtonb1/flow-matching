@@ -11,6 +11,7 @@ const UNDO_LEVELS = 40;
 export class Easel {
   tool: Tool = 'A';
   brush = 0.026;
+  private on = true;
   /** True while a stroke is being made. */
   busy = false;
   private last: { x: number; y: number } | null = null;
@@ -18,7 +19,7 @@ export class Easel {
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly ring: HTMLElement, private readonly onChange: () => void) {
     canvas.addEventListener('pointerdown', e => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || !this.on) return;
       canvas.setPointerCapture(e.pointerId);
       this.remember();
       this.busy = true;
@@ -26,10 +27,17 @@ export class Easel {
       this.moveRing(e);
       this.paint(e);
     });
-    canvas.addEventListener('pointermove', e => { this.moveRing(e); if (this.busy) this.paint(e); });
+    canvas.addEventListener('pointermove', e => { if (this.on) this.moveRing(e); if (this.busy) this.paint(e); });
     canvas.addEventListener('pointerleave', () => { ring.style.display = 'none'; });
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const)
       canvas.addEventListener(type, () => { if (this.busy) { this.busy = false; onChange(); } });
+  }
+
+  get enabled(): boolean { return this.on; }
+  set enabled(on: boolean) {
+    this.on = on;
+    this.canvas.style.cursor = on ? 'none' : 'default';
+    this.ring.style.display = 'none';
   }
 
   get canUndo(): boolean { return this.history.length > 0; }
