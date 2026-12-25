@@ -1,0 +1,4 @@
+node_modules/
+dist/
+src/math/kernel.wasm
+.DS_Store
