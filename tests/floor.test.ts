@@ -5,11 +5,16 @@ import { SHAPES } from '../src/shapes';
 import { loadKernel } from './load';
 
 const trainer = new Trainer(await loadKernel());
-const drawings = SHAPES.map(({ name, make }) => [name, make().map(points => Float32Array.from(points)) as Classes] as const);
+const draw = (shape: number) => SHAPES[shape].make().map(points => Float32Array.from(points)) as Classes;
+const drawings = SHAPES.map(({ name }, i) => [name, draw(i)] as const);
+
+/** One estimate is off by about 1%, so average several. */
+const average = (estimate: () => number) => Array.from({ length: 8 }, estimate).reduce((a, b) => a + b) / 8;
 
 test('matches the ring figures from a separate NumPy calculation', () => {
-  expect(lossFloor('flow', drawings[0][1])).toBeCloseTo(0.343, 1.7);
-  expect(lossFloor('diffusion', drawings[0][1])).toBeCloseTo(0.078, 2);
+  // it averages the squared error of the best possible answer, 0.348 ± 0.001 and 0.0812 ± 0.0004
+  expect(Math.abs(average(() => lossFloor('flow', draw(0))) - 0.348)).toBeLessThan(0.007);
+  expect(Math.abs(average(() => lossFloor('diffusion', draw(0))) - 0.0812)).toBeLessThan(0.0025);
 });
 
 test('works with a single class', () => {
@@ -20,7 +25,7 @@ test('works with a single class', () => {
 // The other shapes behave the same; two keep the suite quick.
 test.each([drawings[0], drawings[2]])('training settles just above the floor: %s', (_, drawing) => {
   for (const method of ['flow', 'diffusion'] as const) {
-    const floor = lossFloor(method, drawing);
+    const floor = average(() => lossFloor(method, drawing));
     trainer.start(method, drawing);
     let loss = 0, n = 0;
     for (let s = 0; s < TOTAL_STEPS; s++) { const l = trainer.step(); if (s >= TOTAL_STEPS - 800) { loss += l; n++; } }
