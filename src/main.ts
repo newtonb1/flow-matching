@@ -6,7 +6,7 @@ import type { Sampler } from './math/schedule';
 import { TOTAL_STEPS } from './math/trainer';
 import { WorkerPool } from './pool';
 import { SHAPES } from './shapes';
-import { beat, beforeTraining, currentTarget, forgetTarget, hasDrawing, isStale, PUSH, shownDrawing, state, STEP_CHOICES, twoClasses, type Chapter } from './state';
+import { beat, beforeTraining, currentTarget, forgetTarget, GUIDED, hasDrawing, isStale, shownDrawing, state, STEP_CHOICES, twoClasses, type Chapter } from './state';
 import { caption, CHAPTERS, next as nextLabel, story, takeaway } from './tour';
 import { blendRGB, clamp, LIT } from './ui/canvas';
 import { Easel, type Tool } from './ui/easel';
@@ -16,6 +16,8 @@ import { SPEED_STEPS, SpeedChart, stepsToReach, type Sweep } from './ui/speed';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const press = (el: Element, on: boolean) => el.setAttribute('aria-pressed', String(on));
 const setText = (id: string, text: string) => { if ($(id).textContent !== text) $(id).textContent = text; };
+const htmlShown = new Map<string, string>();        // reading innerHTML back would not do: the browser rewrites it
+const setHtml = (id: string, html: string) => { if (htmlShown.get(id) !== html) { htmlShown.set(id, html); $(id).innerHTML = html; } };
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const REPLAY_SECONDS = 3.6;
 
@@ -45,7 +47,7 @@ const place = () => CHAPTERS.findIndex(c => c.id === state.chapter);
 /** The later chapters need something trained to show. */
 const isOpen = (id: Chapter) => id === 'draw' || (id === 'teach' || id === 'train' ? hasDrawing() : !!state.trained);
 
-/** The class asked for outside the Guide chapter, which opens with its own. */
+/** The class sampled outside the Conditioning chapter, which starts with class B. */
 let usualMix = 0;
 
 /** Goes to a chapter and sets the stage for it. */
@@ -61,10 +63,10 @@ function enter(chapter: Chapter): void {
   easel.enabled = chapter === 'draw' || chapter === 'explore';
   state.probe = null;
 
-  // outside Guide and Explore, the tour always shows plain sampling of one class
+  // outside Conditioning and Explore, the tour always shows plain sampling of one class
   if (chapter !== 'explore') { state.guidance = 1; state.mix = Math.round(state.mix); state.field = false; state.paths = true; }
   if (chapter === 'guide') {
-    // of the two classes in each example, B shows more clearly what guidance does
+    // in each example, guidance changes the samples of class B at least as much as those of class A
     if (twoClasses()) { state.guidance = 0; state.mix = 1; }
     state.paths = false;
     for (const pane of panes) pane.example = null;
@@ -90,11 +92,11 @@ function goOn(): void {
   const { chapter, phase } = state;
   if (chapter === 'train' && (phase !== 'done' || isStale())) train();
   else if (chapter === 'explore') { if (phase === 'running' || phase === 'paused') togglePause(); else train(); }
-  else if (chapter === 'guide' && twoClasses() && beat() !== 'pushed') setGuidance(beat() === 'nothing' ? 1 : PUSH);
+  else if (chapter === 'guide' && twoClasses() && beat() !== 'guided') setGuidance(beat() === 'unconditional' ? 1 : GUIDED);
   else enter(CHAPTERS[place() + 1].id);
 }
 function goBack(): void {
-  if (state.chapter === 'guide' && twoClasses() && beat() !== 'nothing') setGuidance(beat() === 'pushed' ? 1 : 0);
+  if (state.chapter === 'guide' && twoClasses() && beat() !== 'unconditional') setGuidance(beat() === 'guided' ? 1 : 0);
   else if (place() > 0) enter(CHAPTERS[place() - 1].id);
 }
 $('nextBtn').onclick = goOn;
@@ -106,9 +108,9 @@ function refresh(): void {
   const step = Math.min(...panes.map(p => p.step)), left = Math.ceil(Math.max(...panes.map(p => p.secondsLeft)));
   const { headline, lead } = story();
   setText('headline', headline);
-  setText('lead', lead);
+  setHtml('lead', lead);
   for (const pane of panes) pane.setCaption(caption(pane));
-  setText('takeaway', takeaway(flow, diffusion, speedChart.sweep ? verdict(speedChart.sweep) : ''));
+  setHtml('takeaway', takeaway(flow, diffusion, speedChart.sweep ? verdict(speedChart.sweep) : ''));
   [...$('chapters').children].forEach((b, i) => {
     if (i === place()) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
     (b as HTMLButtonElement).disabled = !isOpen(CHAPTERS[i].id);
@@ -117,10 +119,10 @@ function refresh(): void {
   const next = $<HTMLButtonElement>('nextBtn');
   next.disabled = !drawn || chapter === 'train' && busy;
   setText('nextBtn', !flow.supported ? 'WebGL 2 is not available'
-    : chapter === 'explore' ? { idle: 'Train both', running: 'Pause', paused: 'Resume', done: 'Train again' }[phase]
+    : chapter === 'explore' ? { idle: 'Start training', running: 'Pause', paused: 'Resume', done: 'Train again' }[phase]
     : chapter === 'train' && phase === 'running' ? `Training, ${left} s left`
     : chapter === 'train' && phase === 'paused' ? 'Paused'
-    : chapter === 'train' && (phase !== 'done' || isStale()) ? 'Train both'
+    : chapter === 'train' && (phase !== 'done' || isStale()) ? 'Start training'
     : nextLabel());
   $('backBtn').style.visibility = place() ? 'visible' : 'hidden';
 
@@ -228,8 +230,8 @@ function verdict(sweep: Sweep): string {
   const ours = stepsToReach(bar, sweep.euler), theirs = stepsToReach(bar, sweep[sampler]);
   if (!ours || !theirs) return '';
   const ratio = theirs / ours, times = ratio >= 1.95 ? Math.round(ratio) : ratio.toFixed(1);
-  const compare = ratio > 1.05 ? `so flow matching runs about ${times}× faster` : ratio < 0.95 ? 'so diffusion runs faster here' : 'so neither runs faster here';
-  return `Flow matching draws it well (${Math.round(bar * 100)}% match) in ${ours} steps. Diffusion (${name}) needs ${theirs}, ${compare}.`;
+  const compare = ratio > 1.05 ? `flow matching inference is about ${times}× faster` : ratio < 0.95 ? `diffusion inference is about ${(1 / ratio).toFixed(1)}× faster` : 'the inference cost of the two methods is equal';
+  return `An overlap of at least ${Math.round(bar * 100)}% requires ${ours} sampling steps with flow matching and ${theirs} with diffusion (${name}). At equal overlap, ${compare}.`;
 }
 
 function showSpeed(): void {
@@ -251,12 +253,15 @@ guidance.oninput = () => setGuidance(+guidance.value);
 mix.oninput = () => { state.mix = +mix.value; settingChanged(); };
 mix.onchange = refreshThumbnails;
 for (const b of $('ask').children as HTMLCollectionOf<HTMLButtonElement>) b.onclick = () => {
-  state.mix = +b.dataset.mix!;
-  if (state.guidance === 0) state.guidance = 1;           // asking for a class means telling the model
+  if (b.dataset.label === 'none') state.guidance = 0;
+  else {
+    state.mix = b.dataset.label === 'A' ? 0 : 1;
+    if (state.guidance === 0) state.guidance = 1;
+  }
   settingChanged();
 };
 
-for (const [sampler, title] of [['ddpm', 'Adds fresh noise at every step'], ['ddim', 'Same model, no added noise']] as const) {
+for (const [sampler, title] of [['ddpm', 'Sampler that adds new Gaussian noise at every step'], ['ddim', 'Sampler that adds no noise; same trained network as DDPM']] as const) {
   const b = document.createElement('button');
   b.textContent = sampler.toUpperCase();
   b.title = title;
@@ -271,13 +276,13 @@ function showSettings(): void {
   const { guidance: w, mix: m, steps } = state;
   guidance.value = String(w);
   mix.value = String(m);
-  $('wVal').textContent = w.toFixed(1);
-  $('wHint').textContent = w === 0 ? 'told nothing' : w < 1 ? 'weak' : w === 1 ? 'plain' : w <= 2.5 ? 'guided' : 'extrapolating';
+  $('wVal').textContent = `w = ${w.toFixed(1)}`;
+  $('wHint').textContent = w === 0 ? 'unconditional' : w < 1 ? 'interpolated' : w === 1 ? 'conditional' : 'guided';
   $('mixVal').textContent = m === 0 ? 'A' : m === 1 ? 'B' : m.toFixed(2);
   $('mixVal').style.color = `rgb(${blendRGB(LIT, m)})`;
   for (const b of $('steps').children) press(b, b.textContent === String(steps));
   for (const b of diffusion.tools.querySelectorAll('button')) press(b, b.dataset.sampler === state.diffusionSampler);
-  for (const b of $('ask').children as HTMLCollectionOf<HTMLElement>) press(b, w > 0 && b.dataset.mix === String(m));
+  for (const b of $('ask').children as HTMLCollectionOf<HTMLElement>) press(b, b.dataset.label === (w === 0 ? 'none' : m === 0 ? 'A' : m === 1 ? 'B' : ''));
   press($('tPaths'), state.paths);
   press($('tField'), state.field);
   for (const pane of panes) pane.markGuidance();

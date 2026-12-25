@@ -8,7 +8,7 @@
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --gap: 24px;
   /* one edge length drives the layout: three squares side by side */
-  --size: clamp(300px, min((100vw - 80px) / 3, (100vh - 312px) / 1.25), 500px);
+  --size: clamp(300px, min((100vw - 80px) / 3, (100vh - 334px) / 1.25), 500px);
 }
 * { box-sizing: border-box; }
 [hidden], .away { display: none !important; }
@@ -26,7 +26,7 @@ header > button { margin-left: auto; white-space: nowrap; }
 #chapters button[aria-current] { color: var(--bone); border-color: var(--line-2); }
 #chapters button[aria-current] i { color: var(--bone); }
 
-#story { display: flex; align-items: center; gap: 8px; min-height: 74px; padding: 8px 0 6px; }
+#story { display: flex; align-items: center; gap: 8px; min-height: 96px; padding: 8px 0 6px; }
 #story > div { margin-right: auto; padding-right: 20px; }
 #headline { margin: 0; font: 400 26px/1.2 var(--serif); }
 #lead { margin: 4px 0 0; font-size: 15.5px; line-height: 1.4; color: var(--muted); }
@@ -74,7 +74,7 @@ canvas.over { touch-action: pan-y; cursor: crosshair; }
 #stale { align-self: start; margin-top: 50px; padding: 4px 4px 4px 12px; }
 
 .caption { margin: 9px 0 0; min-height: 42px; font-size: 14.5px; line-height: 1.42; color: var(--muted); }
-.caption b { color: var(--bone); font-weight: 600; }
+.caption b, #lead b, .note b { color: var(--bone); font-weight: 600; }
 .meters { display: flex; gap: 16px; margin-top: 7px; }
 .meter { position: relative; min-width: 0; flex: 1; }
 [data-chapter=explore] .meter:first-child { flex: 1.6; }
@@ -100,13 +100,18 @@ canvas.over { touch-action: pan-y; cursor: crosshair; }
 #steps, #ask { gap: 4px; margin-left: -9px; }
 #takeaway { grid-area: takeaway; margin: 10px 0 0; padding: 3px 0 3px 13px; border-left: 2px solid var(--bone); font: 400 18px/1.35 var(--serif); }
 #takeaway:empty { display: none; }
+sub, sup { font-size: .72em; line-height: 0; }
 [data-chapter=teach] #time { direction: rtl; }
-#speed { position: relative; margin-top: 10px; }
+#speed { position: relative; margin-top: 8px; }
+[data-chapter=speed] .caption { min-height: 0; }
+#speed .cap { margin: 0 0 4px; font-size: 11.5px; white-space: normal; }
 #speedChart { width: 100%; height: 122px; display: block; }
 #speed .tip { bottom: auto; top: 0; line-height: 1.5; white-space: pre; }
 .num { font: 13px var(--mono); min-width: 34px; text-align: right; white-space: nowrap; }
 .hint { color: var(--faint); white-space: nowrap; }
 #wHint { min-width: 86px; }
+#wVal { min-width: 58px; }
+.eq { white-space: nowrap; }
 #stepLabel { min-width: 76px; }
 #status { text-align: left; min-width: 118px; }
 .note { margin: 7px 0 0; font-size: 13.5px; color: var(--muted); }
@@ -135,6 +140,7 @@ dialog table { border-collapse: collapse; width: 100%; margin-top: 12px; }
 dialog th, dialog td { text-align: left; vertical-align: top; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); }
 dialog th { font-weight: 600; }
 dialog td { color: var(--muted); }
+@media (min-width: 700px) { dialog td code { white-space: nowrap; } }
 dialog td:first-child { color: var(--faint); white-space: nowrap; }
 
 /* short laptop screens */

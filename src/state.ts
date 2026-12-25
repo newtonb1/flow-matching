@@ -35,11 +35,12 @@ export const hasDrawing = () => state.drawing.some(points => points.length > 0);
 /** The first two chapters are about the current drawing; after that, about what the models learned from. */
 export const beforeTraining = () => state.chapter === 'draw' || state.chapter === 'teach' || !state.trained;
 export const shownDrawing = (): Drawing => beforeTraining() ? state.drawing : state.trained!.drawing;
-/** Guidance needs a choice of classes. With one colour drawn, there is nothing to choose between. */
+/** With a single class in the data, the class label carries no information. */
 export const twoClasses = () => shownDrawing().every(points => points.length > 0);
-/** Where the Guide chapter stands: the models are told nothing, told the class, or pushed beyond that. */
-export const beat = (guidance = state.guidance) => guidance === 0 ? 'nothing' : guidance <= 1 ? 'told' : 'pushed';
-export const PUSH = 3;
+/** The part of the Conditioning chapter on show, which follows from the guidance weight. */
+export const beat = (guidance = state.guidance) => guidance === 0 ? 'unconditional' : guidance <= 1 ? 'conditional' : 'guided';
+/** The guidance weight used to demonstrate guidance. */
+export const GUIDED = 3;
 export const isStale = () => !!state.trained && state.trained.version !== state.version;
 
 let target: Target | undefined;

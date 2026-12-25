@@ -8,21 +8,21 @@ import { TOTAL_STEPS, type Classes } from '../math/trainer';
 import type { FromWorker, Progress, ToWorker } from '../messages';
 import { newWorker, type WorkerPool } from '../pool';
 import { VIEW, type Score } from '../scoring';
-import { beforeTraining, currentTarget, PUSH, shownDrawing, state, twoClasses } from '../state';
+import { beforeTraining, currentTarget, GUIDED, shownDrawing, state, twoClasses } from '../state';
 import { arrow, bend, blendRGB, BONE, clamp, clear, LIT, locate, paintDrawing, paintFrame, toX, toY, WELL, type RGB, type Surface } from './canvas';
 import { ParticleView } from './particles';
 
 /** Paths are shown at this many moments, whatever the number of sampling steps. */
 const FRAMES = 50;
 const THUMBNAILS: [guidance: number, label: string][] =
-  [[0, 'ignores the class'], [1, 'ordinary conditional sampling'], [2, 'guided'], [5, 'over-guided']];
+  [[0, 'unconditional samples'], [1, 'conditional samples'], [2, 'guided samples'], [5, 'guided samples']];
 const THUMBNAIL_PARTICLES = 700;
 const GLIDE_MS = 800;
 /** How good a match counts as having learned the drawing. */
 export const PASS_MARK = 0.8;
-/** The moment at which the Guide chapter stops one dot to ask where it is heading. */
+/** The share of sampling steps completed at the point for which the Conditioning chapter shows predictions. */
 const HALFWAY = 0.5;
-const TOLD_NOTHING: RGB = [227, 218, 201];
+const NO_LABEL: RGB = [227, 218, 201];
 const PREVIEW_MS = 120;                  // shortest time between previews while training
 
 /** Both models start from exactly the same noise. */
@@ -72,7 +72,7 @@ export class Pane {
   scored: { on: Score['on']; guidance: number; mix: number } | null = null;
   /** The match without guidance, for each class. */
   plainMatch: [number | null, number | null] = [null, null];
-  /** The dot that the Guide chapter stops halfway. */
+  /** The point for which the Conditioning chapter shows predictions. */
   example: { x: number; y: number; mix: number } | null = null;
   /** The training step at which the match first passed PASS_MARK. */
   passedAt: number | null = null;
@@ -132,7 +132,7 @@ export class Pane {
     this.thumbnails = THUMBNAILS.map(([guidance, label]) => {
       const button = document.createElement('button');
       button.className = 'tile';
-      button.title = `w = ${guidance}: ${label}. Click to apply.`;
+      button.title = `Guidance weight w = ${guidance}: ${label}. The percentage is the overlap with the data. Click to select.`;
       button.innerHTML = `<canvas></canvas><span><b>w ${guidance}</b><i></i></span>`;
       button.onclick = () => events.chooseGuidance(guidance);
       this.find('.tiles').append(button);
@@ -296,7 +296,7 @@ export class Pane {
     this.match = wanted;
     this.scored = { on, guidance, mix };
     if (guidance === 1 && (mix === 0 || mix === 1)) this.plainMatch[mix] = wanted;
-    this.find('.match').textContent = wanted === null ? '' : `${percent(wanted)} match`;
+    this.find('.match').textContent = wanted === null ? '' : `${percent(wanted)} overlap`;
   }
 
   refreshThumbnails(): void {
@@ -335,7 +335,7 @@ export class Pane {
     const lesson = state.chapter === 'teach', idle = beforeTraining() && !lesson, ofA = this.lessonA();
     this.particles.draw({
       groups: lesson ? [{ color: LIT[0], count: ofA }, { color: LIT[1], count: PARTICLES - ofA }]
-        : [{ color: idle ? [168, 161, 145] : blendRGB([TOLD_NOTHING, blendRGB(LIT, this.shownMix)], Math.min(1, this.shownGuidance)), count: PARTICLES }],
+        : [{ color: idle ? [168, 161, 145] : blendRGB([NO_LABEL, blendRGB(LIT, this.shownMix)], Math.min(1, this.shownGuidance)), count: PARTICLES }],
       idle,
       // 2,000 random walks overlap into haze and say nothing that the bold paths do not
       paths: state.paths && this.sampler !== 'ddpm' && !lesson,
@@ -368,7 +368,7 @@ export class Pane {
     paintDrawing(surface, drawing, 0.14, radius);
     t.caption.textContent = '';
     if (!t.ends) return;
-    ctx.fillStyle = `rgba(${t.guidance ? blendRGB(LIT, t.mix) : TOLD_NOTHING},0.75)`;
+    ctx.fillStyle = `rgba(${t.guidance ? blendRGB(LIT, t.mix) : NO_LABEL},0.75)`;
     for (let i = 0; i < t.ends.length; i += 2)
       ctx.fillRect(toX(t.ends[i], W) - radius * 0.55, toY(t.ends[i + 1], W) - radius * 0.55, radius * 1.1, radius * 1.1);
     if (t.guidance && (t.mix === 0 || t.mix === 1)) t.caption.textContent = percent(currentTarget().score(t.ends).match[t.mix]);
@@ -378,7 +378,7 @@ export class Pane {
   private drawLoss(): void {
     const { ctx, W, H, dpr } = clear(this.find('canvas.spark')), tip = this.find('.tip');
     this.find('.lossCap').textContent = this.failure ? `training failed, try reloading the page (${this.failure})`
-      : this.step ? `loss ${this.settledLoss.toFixed(2)}${this.floor === null ? '' : ` ┄ least possible ${this.floor.toFixed(2)}`}` : 'loss –';
+      : this.step ? `loss ${this.settledLoss.toFixed(2)}${this.floor === null ? '' : ` ┄ irreducible ${this.floor.toFixed(2)}`}` : 'loss –';
     ctx.fillStyle = `rgba(${BONE},0.16)`;
     ctx.fillRect(0, H - dpr, W, dpr);
     tip.hidden = true;
@@ -460,10 +460,10 @@ export class Pane {
     return { none: push(none), classed: push(classed), guided: push(guided), guess: land(guided), guessNone: land(none), guessClassed: land(classed) };
   }
 
-  /** Finds a dot halfway whose answers point clearly different ways, with room on screen for all three. */
+  /** Finds a point whose predictions lie in clearly different directions, with room on screen for all three. */
   private chooseExample(mix: number): Pane['example'] {
     const from = Math.round(HALFWAY * FRAMES) * PARTICLES * 2, points = this.goal.slice(from, from + GRID * GRID * 2);
-    const { guess, guessNone, guessClassed } = this.ask(points, HALFWAY, PUSH, mix);
+    const { guess, guessNone, guessClassed } = this.ask(points, HALFWAY, GUIDED, mix);
     let best = 0, most = -Infinity;
     for (let i = 0; i < GRID * GRID; i++) {
       const [x, y] = [i * 2, i * 2 + 1], far = (a: Float32Array) => Math.hypot(a[x] - points[x], a[y] - points[y]);
@@ -478,8 +478,8 @@ export class Pane {
   }
 
   /**
-   * One dot halfway, and where the model would send it: told nothing, told the class, and guided.
-   * The three lie on one line, with guidance setting how far along it to go. This holds for both methods.
+   * The predicted data point for one noisy point: unconditional, conditional and guided. The three lie on
+   * one line, and w sets the position of the guided prediction on the line. The same holds for both methods.
    */
   private drawTwoAnswers({ ctx, W, dpr }: Surface): void {
     const at = state.probe ?? this.example, w = this.shownGuidance;
@@ -502,8 +502,8 @@ export class Pane {
     };
     const tags: [string, string, [number, number]][] = [];
     outlined(none, grey, 2, bow);
-    tags.push(['told nothing', grey, none]);
-    if (w > 0.05) { outlined(classed, ink, 2.4, 0); tags.push([`told ${'AB'[Math.round(this.goalMix)]}`, ink, classed]); }
+    tags.push(['unconditional', grey, none]);
+    if (w > 0.05) { outlined(classed, ink, 2.4, 0); tags.push([`conditional (${'AB'[Math.round(this.goalMix)]})`, ink, classed]); }
     if (w > 1.05) {
       ctx.setLineDash([3 * dpr, 3 * dpr]);
       ctx.strokeStyle = `rgba(${BONE},0.8)`;
@@ -512,7 +512,7 @@ export class Pane {
       ctx.setLineDash([]);
       trace(none, guided, 0);
       outlined(guided, bone, 3, -bow);
-      tags.push([`guided ${w.toFixed(1).replace('.0', '')}×`, bone, guided]);
+      tags.push([`guided (w = ${w.toFixed(1).replace('.0', '')})`, bone, guided]);
     }
     ctx.fillStyle = bone;
     ctx.strokeStyle = WELL;
@@ -632,7 +632,7 @@ export class Pane {
     ctx.beginPath(); ctx.roundRect(left, top, width, 62 * dpr, 6 * dpr); ctx.fill(); ctx.stroke();
     ctx.font = `${11 * dpr}px ui-monospace, Menlo, monospace`;
     ctx.textBaseline = 'middle';
-    ([[grey, 'no class', none], [color, 'class', classed], [bone, 'guided', guided]] as const).forEach(([ink, label, value], i) => {
+    ([[grey, 'no label', none], [color, 'label', classed], [bone, 'guided', guided]] as const).forEach(([ink, label, value], i) => {
       const row = top + (13 + 18 * i) * dpr;
       ctx.fillStyle = ink; ctx.fillRect(left + 9 * dpr, row - dpr, 10 * dpr, 2 * dpr);
       ctx.fillStyle = bone; ctx.textAlign = 'left'; ctx.fillText(`${symbol} ${label}`, left + 25 * dpr, row);

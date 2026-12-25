@@ -1,129 +1,126 @@
-// The words of the tour: what each chapter says, given where things stand.
+// The text of the tour: what each chapter says, given the current settings and results.
 //
-// House style: balanced, leaning towards verbs. Say who does what ("the model adds noise") rather than
-// "noise is added" or "the addition of noise", but keep a noun where it names something the reader
-// has already seen. No term appears before the thing it names, except from statistics: the readers know
-// it, so call Gaussian noise Gaussian noise.
-import { beat, isStale, state, twoClasses, type Chapter } from './state';
+// House style: the reader is a statistician who has not worked with these methods. Name the quantity, the
+// operation and the method (training, inference, sampling step, conditioning, velocity, noise), and give the
+// formula where a formula is clearer. Repeat a noun instead of referring back with "it", "this" or "that".
+// Networks predict; samplers move points and add noise. No metaphors and no slogans.
+import { beat, GUIDED, isStale, state, twoClasses, type Chapter } from './state';
 import { percent, type Pane } from './ui/pane';
 
 export const CHAPTERS: { id: Chapter; name: string }[] = [
-  { id: 'draw', name: 'Draw' },
-  { id: 'teach', name: 'Teach' },
-  { id: 'train', name: 'Train' },
-  { id: 'generate', name: 'Generate' },
-  { id: 'speed', name: 'Speed' },
-  { id: 'guide', name: 'Guide' },
+  { id: 'draw', name: 'Data' },
+  { id: 'teach', name: 'Objective' },
+  { id: 'train', name: 'Training' },
+  { id: 'generate', name: 'Inference' },
+  { id: 'speed', name: 'Steps' },
+  { id: 'guide', name: 'Conditioning' },
   { id: 'explore', name: 'Explore' },
 ];
 
 const NEXT: Record<Chapter, string> = {
-  draw: 'Next: teach them',
-  teach: 'Next: train them',
-  train: 'Next: watch them draw',
-  generate: 'Next: make them hurry',
-  speed: 'Next: tell them what to draw',
-  guide: 'Next: try it yourself',
+  draw: 'Next: training objective',
+  teach: 'Next: training',
+  train: 'Next: inference',
+  generate: 'Next: number of steps',
+  speed: 'Next: conditioning',
+  guide: 'Next: explore',
   explore: '',
 };
 
-/** The Guide chapter takes three steps, so its button first moves through those. */
-export const next = () => state.chapter !== 'guide' || !twoClasses() || beat() === 'pushed' ? NEXT[state.chapter]
-  : beat() === 'nothing' ? `Next: ask for ${asked()}` : 'Next: push harder';
+/** The Conditioning chapter has three parts, so its button first moves through those. */
+export const next = () => state.chapter !== 'guide' || !twoClasses() || beat() === 'guided' ? NEXT[state.chapter]
+  : beat() === 'unconditional' ? `Next: class label ${asked()}` : `Next: guidance, w = ${GUIDED}`;
 
 const asked = () => 'AB'[Math.round(state.mix)];
-const inked = (name: string) => `<span class="dot ${name.toLowerCase()}"></span><b>${name}</b>`;
+const inked = (name: string) => `class <span class="dot ${name.toLowerCase()}"></span><b>${name}</b>`;
 const about = (step: number) => (Math.max(1, Math.round(step / 50)) * 50).toLocaleString();
 const times = (ratio: number) => `${ratio < 4 ? +ratio.toFixed(1) : Math.round(ratio)}×`;
+const weight = (w: number) => +w.toFixed(1);
 const finished = () => state.phase === 'done' && !isStale();
 
 export function story(): { headline: string; lead: string } {
   const { chapter, steps } = state;
   switch (chapter) {
     case 'draw': return {
-      headline: 'Can a model learn to draw this?',
-      lead: 'Two models start with random dots and learn to move them until they form your drawing.',
+      headline: 'Data: samples from a two-dimensional distribution',
+      lead: 'A generative model is trained on samples from a distribution, and is then used to draw new samples from approximately the same distribution. For an image generator, each data point is an image. Here, each data point is a position in the plane.',
     };
     case 'teach': return {
-      headline: 'Each model learns by watching the drawing fall apart',
-      lead: 'Once a model can undo that, it can start from random dots and build the drawing. The two models watch it fall apart in different ways.',
+      headline: 'Training objective: what each network learns to predict',
+      lead: 'Each training example combines a data point x with Gaussian noise ε ~ N(0, I) at a random time t. The network receives the noisy point x<sub>t</sub> and the time t, and is trained by least squares to predict a target. The two methods use different noisy points and different targets.',
     };
-    case 'train': return finished() ? {
-      headline: 'Both models can now draw it',
-      lead: 'They had the same amount of practice, but look at how soon each one got there.',
-    } : {
-      headline: 'Now both models practice',
-      lead: 'Each model sees dots that have strayed from the drawing and practices sending them back. The dots below show how well it can draw so far.',
+    case 'train': return {
+      headline: finished() ? 'Training results' : 'Training: fitting both networks',
+      lead: `Both networks have the same architecture and train for 6,000 gradient steps on the same data, in batches of 256. ${finished()
+        ? `The panels show 2,000 samples of class ${asked()} from each trained network.`
+        : `During training, the panels show 2,000 samples of class ${asked()}, generated with the current weights.`}`,
     };
     case 'generate': return {
-      headline: 'Watch each model draw',
-      lead: 'Both start with the same random dots and take 50 small steps to move them into place.',
+      headline: 'Inference: transforming Gaussian noise into samples',
+      lead: `Both methods start from the same 2,000 draws from N(0, I) and use 50 sampling steps. Each step evaluates the trained network at the current points and moves the points. Both networks receive the class label ${asked()}.`,
     };
     case 'speed': return {
-      headline: 'What happens when they have to hurry?',
-      lead: steps === 50 ? 'Every step costs computing time. Cut the 50 steps to 10, 6 or 4 and see who can still draw.'
-        : `Every step costs computing time. With ${steps} steps instead of 50, a model finishes about ${times(50 / steps)} faster.`,
+      headline: 'Inference cost: the number of sampling steps',
+      lead: `Each sampling step evaluates the network once, so inference time is proportional to the number of steps. ${steps === 50
+        ? 'Select fewer than 50 steps to compare the two methods at a lower cost.'
+        : `Inference with ${steps} steps is about ${times(50 / steps)} faster than inference with 50 steps.`}`,
     };
     case 'guide':
       if (!twoClasses()) return {
-        headline: 'Guidance needs two classes to choose between',
-        lead: 'Your drawing has only one. Go back to Draw, paint in both colours or pick an example, then train again.',
+        headline: 'Conditioning requires two classes',
+        lead: 'The training data contains one class, so the class label carries no information. Add points of both classes in the Data chapter, or select an example, and train again.',
       };
       switch (beat()) {
-        case 'nothing': return {
-          headline: 'What do they draw when nobody asks for anything?',
-          lead: 'Your drawing has two classes, A and B. We haven’t told the models which one to draw, so they draw both.',
+        case 'unconditional': return {
+          headline: 'Unconditional samples: no class label',
+          lead: 'The class label is an input to both networks. During training, the label is hidden for 10% of the examples, so each network also learns to predict without a label. The samples below were generated without a label.',
         };
-        case 'told': return {
-          headline: `Now we tell them to draw ${asked()}`,
-          lead: 'This is called conditioning. Same model, same starting dots, but knowing the class changes where it sends each one.',
+        case 'conditional': return {
+          headline: `Conditional samples: class label ${asked()}`,
+          lead: `Conditioning means giving the network the class label at every sampling step. The network weights and the starting noise are the same as for the unconditional samples. In an image generator, a text prompt takes the place of the class label.`,
         };
-        case 'pushed': return {
-          headline: 'Guidance pushes past the model’s own answer',
-          lead: `It asks the model twice, told nothing and told ${asked()}, and stretches the difference ${+state.guidance.toFixed(1)}×. Image generators do this with prompts.`,
+        case 'guided': return {
+          headline: `Classifier-free guidance with weight w\u00a0=\u00a0${weight(state.guidance)}`,
+          lead: `At each sampling step, the network predicts twice: without a label and with label ${asked()}. The sampler then uses the prediction <b>unconditional + w · (conditional − unconditional)</b>. With w > 1, the guided prediction lies beyond the conditional prediction.`,
         };
       }
     case 'explore': return {
-      headline: 'Try it yourself',
-      lead: 'Change the drawing or any setting and see what happens. Turn up the guidance to make a model stick harder to the colour you ask for.',
+      headline: 'Explore all settings',
+      lead: 'Change the data, the number of sampling steps, the diffusion sampler, the class label or the guidance weight w. After changing the data, train both networks again.',
     };
   }
 }
 
 /** One or two sentences under each model. */
 export function caption(pane: Pane): string {
-  const flow = pane.method === 'flow', match = pane.match === null ? '' : percent(pane.match);
-  const travel = pane.travel === null ? '' : ` A typical dot travels <b>${times(pane.travel)}</b> the shortest distance.`;
+  const flow = pane.method === 'flow', overlap = pane.match === null ? '' : `<b>${percent(pane.match)}</b>`;
+  const path = pane.travel === null ? '' : ` The median path is <b>${times(pane.travel)}</b> as long as the straight line from start to end.`;
   switch (state.chapter) {
-    case 'draw': return flow ? 'Flow matching is the newer method.' : 'Diffusion powers many of today’s image generators.';
+    case 'draw': return flow
+      ? 'Flow matching trains a network to predict a velocity at every position and time. Moving points along the predicted velocity transforms Gaussian noise into samples from the data distribution.'
+      : 'Diffusion trains a network to predict the Gaussian noise in a noisy data point. Removing the predicted noise in small steps transforms Gaussian noise into samples from the data distribution.';
     case 'teach': return flow
-      ? 'Each dot slides straight to a random spot. The model learns to answer: <b>Which way is the drawing, and how far?</b>'
-      : 'Each timestep adds random Gaussian noise to every dot. The model learns to answer: <b>What noise was added?</b>';
+      ? 'The noisy point lies on the straight line between noise and data: <span class="eq">x<sub>t</sub> = t·x + (1 − t)·ε</span>. The target is the velocity along the line, <b class="eq">x − ε</b>.'
+      : 'Each of 1,000 timesteps shrinks the point slightly and adds Gaussian noise. After t timesteps, <span class="eq">x<sub>t</sub> = √ᾱ<sub>t</sub>·x + √(1 − ᾱ<sub>t</sub>)·ε</span>, where ᾱ<sub>t</sub> decreases from 1 to nearly 0. The target is the standardized noise, <b>ε</b>.';
     case 'train':
-      if (!pane.step || isStale() && state.phase !== 'running') return 'This model has not seen the drawing yet.';
-      if (pane.passedAt === null) return match ? `Still learning, with a match of ${match} so far.` : 'Still learning.';
-      return `It drew the shape well <b>after about ${about(pane.passedAt)} steps</b>${match && ` and now reaches a match of ${match}`}.`;
+      if (!pane.step || isStale() && state.phase !== 'running') return 'Not trained. The grey points are draws from N(0, I).';
+      return overlap && `Overlap between samples and data: ${overlap}.${pane.passedAt === null ? '' : ` Overlap first reached 80% after about <b>${about(pane.passedAt)}</b> training steps.`}`;
     case 'generate':
-      if (flow) return `The dots head almost straight for the drawing.${travel}`;
-      return state.diffusionSampler === 'ddpm' ? `The dots stagger, because the model adds fresh noise at every step.${travel}`
-        : `The same model, but now it adds no noise, so the dots glide.${travel}`;
-    case 'speed': {
-      if (pane.match === null) return '';
-      const name = flow ? 'Flow matching' : 'Diffusion';
-      if (pane.match >= 0.75) return `${name} still draws it well: <b>${match} match</b>.`;
-      if (pane.match >= 0.5) return `${name} starts to blur the shape: <b>${match} match</b>.`;
-      return `${name} loses the shape: <b>${match} match</b>. ${flow ? 'Even it needs a few steps.' : 'It runs out of steps while its dots are still noisy.'}`;
-    }
+      if (flow) return `The trained network v defines the differential equation <span class="eq">dx/dt = v(x, t)</span>. The sampler solves the equation from t = 0 to t = 1 with Euler steps.${path}`;
+      return state.diffusionSampler === 'ddpm'
+        ? `At each step, the DDPM sampler removes part of the predicted noise and then adds a smaller amount of new Gaussian noise.${path}`
+        : `At each step, the DDIM sampler removes part of the predicted noise and adds no new noise. DDIM and DDPM use the same trained network.${path}`;
+    case 'speed':
+      return overlap && `Overlap with ${state.steps} ${flow ? 'Euler' : state.diffusionSampler.toUpperCase()} steps: ${overlap}.`;
     case 'guide': {
       if (!pane.scored || !twoClasses()) return '';
-      const { on, guidance, mix } = pane.scored, own = percent(on[mix]);
+      const { on, guidance, mix } = pane.scored, name = 'AB'[mix], own = `<b>${percent(on[mix])}</b> of samples fall on ${inked(name)}`;
       switch (beat(guidance)) {
-        case 'nothing': return `Told nothing, it puts <b>${percent(on[0])}</b> of its dots on ${inked('A')} and <b>${percent(on[1])}</b> on ${inked('B')}.`;
-        case 'told': return guidance === 1 ? `Told to draw ${inked('AB'[mix])}, it puts <b>${own}</b> of its dots there.`
-          : `Pushed only part of the way, it puts <b>${own}</b> of its dots on ${inked('AB'[mix])}.`;
-        case 'pushed': {
+        case 'unconditional': return `Without a label, <b>${percent(on[0])}</b> of samples fall on ${inked('A')} and <b>${percent(on[1])}</b> fall on ${inked('B')}.`;
+        case 'conditional': return guidance === 1 ? `With label ${name}, ${own}.` : `With w = ${weight(guidance)}, ${own}.`;
+        case 'guided': {
           const before = pane.plainMatch[mix], drops = before !== null && pane.match !== null && pane.match < before - 0.02;
-          return `It puts <b>${own}</b> of its dots on ${inked('AB'[mix])}${drops ? `, but they cover it less well: the match drops from ${percent(before)} to <b>${match}</b>` : match && `, with a match of ${match}`}.`;
+          return `With w = ${weight(guidance)}, ${own}. Overlap with the data of class ${name} ${drops ? `decreases from ${percent(before)} at w = 1 to ${overlap}` : `is ${overlap}`}.`;
         }
       }
     }
@@ -131,30 +128,24 @@ export function caption(pane: Pane): string {
   }
 }
 
-/** The one thing to remember from this chapter. */
+/** The main result of the chapter. */
 export function takeaway(flow: Pane, diffusion: Pane, speed: string): string {
   switch (state.chapter) {
-    case 'draw': return 'Watch for two things: which model learns sooner, and which one draws faster.';
-    case 'teach': return 'Flow matching learns to retrace straight lines. Diffusion learns to undo the random noise added at each timestep.';
+    case 'draw': return 'For both methods, inference starts from draws from N(0, I), shown in grey. The next chapters compare the training objectives, the number of training steps and the number of sampling steps.';
+    case 'teach': return 'Both objectives are least-squares regressions, so the optimal network predicts a conditional mean: <span class="eq">E[x − ε | x<sub>t</sub>]</span> for flow matching and <span class="eq">E[ε | x<sub>t</sub>]</span> for diffusion.';
     case 'train': {
       if (!finished()) return '';
-      const a = flow.passedAt, b = diffusion.passedAt;
-      if (!a || !b) return a ? 'Flow matching learned to draw it well. Diffusion did not quite get there.'
-        : b ? 'Diffusion learned to draw it well. Flow matching did not quite get there.' : '';
-      const ratio = b / a;
-      // one run is too noisy to quote a ratio, so give both counts and let the reader compare
-      if (ratio > 1.15) return `Flow matching learned sooner: it could draw well after about ${about(a)} steps, diffusion after about ${about(b)}.`;
-      if (ratio < 0.87) return `Diffusion learned sooner this time: it could draw well after about ${about(b)} steps, flow matching after about ${about(a)}.`;
-      return 'Both models learned about equally fast this time.';
+      const reached = (name: string, step: number | null) => step ? `${name} reached 80% overlap after about ${about(step)} training steps` : `${name} did not reach 80% overlap`;
+      return `In this run, ${reached('flow matching', flow.passedAt)}, and ${reached('diffusion', diffusion.passedAt)}.`;
     }
     case 'generate': return state.diffusionSampler === 'ddpm'
-      ? 'Both models finish the drawing, but flow matching takes a far shorter route.'
-      : 'Without added noise, diffusion takes a short route too. Next, see whether it can hurry.';
+      ? 'Flow matching inference is deterministic given the starting noise. DDPM inference is stochastic, because the sampler adds new Gaussian noise at every step.'
+      : 'Flow matching and DDIM inference are both deterministic given the starting noise. DDPM inference is stochastic.';
     case 'speed': return speed;
     case 'guide': return !twoClasses() ? '' : {
-      nothing: 'A model that is told nothing draws from everything it saw in training.',
-      told: 'Conditioning chooses what to draw. The same model can draw either class, depending on what we tell it.',
-      pushed: `Guidance trades variety for certainty: the dots keep to ${asked()}, but cover less of it.`,
+      unconditional: 'Without a class label, the network samples from the marginal distribution p(x), which includes both classes.',
+      conditional: `With a class label, the same network samples from the conditional distribution p(x | class ${asked()}).`,
+      guided: 'Guidance with w > 1 distorts the conditional distribution and reduces the diversity of the samples. Image generators accept lower diversity in exchange for images that follow the prompt more closely.',
     }[beat()];
     case 'explore': return '';
   }

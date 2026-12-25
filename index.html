@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Flow Matching Lab</title>
-<meta name="description" content="Draw a shape and watch flow matching and diffusion learn it side by side.">
+<meta name="description" content="An interactive comparison of flow matching and diffusion on a two-dimensional distribution: training, inference, conditioning and guidance.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%22-3 -2 36 36%22%3E%3Crect x=%22-3%22 y=%22-2%22 width=%2236%22 height=%2236%22 rx=%227%22 fill=%22%23262624%22/%3E%3Cpath d=%22M5 6.5 14.8 12.6M4 16h9.5M5 25.5l9.8-6.1%22 fill=%22none%22 stroke=%22%23e3dac9%22 stroke-width=%221.7%22 stroke-linecap=%22round%22/%3E%3Ccircle cx=%2220.5%22 cy=%2216%22 r=%227%22 fill=%22none%22 stroke=%22%23d99a3a%22 stroke-width=%222.6%22/%3E%3Cg fill=%22%236d9fd6%22%3E%3Ccircle cx=%225%22 cy=%226.5%22 r=%222.5%22/%3E%3Ccircle cx=%224%22 cy=%2216%22 r=%222.5%22/%3E%3Ccircle cx=%225%22 cy=%2225.5%22 r=%222.5%22/%3E%3C/g%3E%3C/svg%3E">
 </head>
 <body>
@@ -28,68 +28,70 @@
 <main>
   <section id="target">
     <div class="title">
-      <h2>Drawing</h2>
+      <h2>Data</h2>
       <div class="tools" data-in="draw explore">
-        <div id="tools" role="group" aria-label="Drawing tool">
-          <button data-tool="A" aria-pressed="true" title="Paint class A (1)"><span class="dot a"></span>A</button>
-          <button data-tool="B" aria-pressed="false" title="Paint class B (2)"><span class="dot b"></span>B</button>
+        <div id="tools" role="group" aria-label="Class to paint">
+          <button data-tool="A" aria-pressed="true" title="Add points of class A (1)"><span class="dot a"></span>A</button>
+          <button data-tool="B" aria-pressed="false" title="Add points of class B (2)"><span class="dot b"></span>B</button>
         </div>
         <span class="sep"></span>
-        <button id="clearBtn" title="Erase the whole drawing (E)">Erase</button>
+        <button id="clearBtn" title="Delete all data points (E)">Erase</button>
         <button id="undoBtn" title="Undo (Ctrl+Z)" aria-label="Undo"><svg class="ico" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
       </div>
     </div>
     <div class="stage">
-      <canvas id="draw" aria-label="Drawing canvas"></canvas>
+      <canvas id="draw" aria-label="Training data. Drag to add points."></canvas>
       <div id="brushRing"></div>
-      <div class="empty" id="drawEmpty" hidden>Drag to paint, or pick an example below.</div>
+      <div class="empty" id="drawEmpty" hidden>Drag to add data points, or select an example below.</div>
     </div>
     <div class="rows">
       <div class="row" data-in="draw explore"><span class="k">Examples</span><div id="presets"></div></div>
       <div class="row" data-in="draw explore"><span class="k">Brush</span><div>
         <input id="brush" type="range" min="0.01" max="0.12" step="0.002" value="0.026" aria-label="Brush size">
-        <span class="hint" style="margin-left:auto">Clear</span>
+        <span class="hint" style="margin-left:auto">Delete</span>
         <span style="display:flex">
-          <button id="clearA" title="Clear class A" aria-label="Clear class A"><span class="dot a" style="margin:0"></span></button>
-          <button id="clearB" title="Clear class B" aria-label="Clear class B"><span class="dot b" style="margin:0"></span></button>
+          <button id="clearA" title="Delete class A" aria-label="Delete class A"><span class="dot a" style="margin:0"></span></button>
+          <button id="clearB" title="Delete class B" aria-label="Delete class B"><span class="dot b" style="margin:0"></span></button>
         </span>
       </div></div>
       <div class="row" data-in="train"><span class="k">Training</span><div>
         <span class="num" id="status" role="status"></span>
         <button id="pauseBtn" class="outline" hidden>Pause</button>
-        <button id="restartBtn" hidden title="Start over with the current drawing">Restart</button>
+        <button id="restartBtn" hidden title="Train again from new random weights">Restart</button>
       </div></div>
       <div class="row" data-in="teach generate speed explore"><span class="k" id="timeName">Sampling</span><div>
         <button id="playBtn" title="Play (Space)" aria-label="Play" style="margin-left:-9px"><svg class="ico" viewBox="0 0 24 24"><path id="playIcon" d="M7 5v14l11-7z"/></svg></button>
-        <span class="hint" data-in="teach">none</span>
-        <input id="time" type="range" min="0" max="1" step="0.001" value="1" aria-label="From noise to drawing">
-        <span class="hint" data-in="teach">all</span>
+        <span class="hint" data-in="teach">data</span>
+        <input id="time" type="range" min="0" max="1" step="0.001" value="1" aria-label="Position between noise and data">
+        <span class="hint" data-in="teach">noise</span>
         <span class="num" id="stepLabel" data-in="generate speed explore"></span>
         <span style="display:flex; gap:4px" data-in="explore">
-          <button id="tPaths" aria-pressed="true" title="Show the paths of a few dots">Paths</button>
-          <button id="tField" aria-pressed="false" title="Show which way dots are pushed (F)">Field</button>
+          <button id="tPaths" aria-pressed="true" title="Show the sampling paths of five points">Paths</button>
+          <button id="tField" aria-pressed="false" title="Show the direction of the network prediction on a grid (F)">Field</button>
         </span>
       </div></div>
       <div class="row" data-in="speed explore"><span class="k">Steps</span><div id="steps" role="group" aria-label="Number of sampling steps"></div></div>
-      <div class="row" data-in="guide"><span class="k">Ask for</span><div id="ask" role="group" aria-label="Class to ask for">
-        <button data-mix="0"><span class="dot a"></span>A</button>
-        <button data-mix="1"><span class="dot b"></span>B</button>
+      <div class="row" data-in="guide"><span class="k">Label</span><div id="ask" role="group" aria-label="Class label given to the networks">
+        <button data-label="none">None</button>
+        <button data-label="A"><span class="dot a"></span>A</button>
+        <button data-label="B"><span class="dot b"></span>B</button>
       </div></div>
       <div class="row" data-in="guide explore"><span class="k">Guidance</span><div>
         <input id="w" type="range" min="0" max="5" step="0.1" value="1" aria-label="Guidance weight w">
         <span class="hint" id="wHint"></span>
         <span class="num" id="wVal">1.0</span>
       </div></div>
-      <div class="row" data-in="explore"><span class="k">Class</span><div>
-        <input id="mix" type="range" min="0" max="1" step="0.01" value="0" aria-label="Class, from A to B">
+      <div class="row" data-in="explore"><span class="k">Label</span><div>
+        <input id="mix" type="range" min="0" max="1" step="0.01" value="0" aria-label="Class label, from A to B">
         <span class="num" id="mixVal">A</span>
       </div></div>
-      <p class="note" data-in="draw">Pick an example, or paint your own in one or two colours.</p>
-      <p class="note" data-in="teach">We trace five dots. Each arrow shows the answer the model should give: how to send that dot back.</p>
-      <p class="note" data-in="train">Each curve shows how much the model still gets wrong, and the dashed line shows the least it could. The two models answer different questions, so don’t compare one curve with the other.</p>
-      <p class="note" data-in="generate">We trace five dots. An open circle marks where each one starts.</p>
-      <p class="note" data-in="speed">“Match” compares the dots with your drawing. Identical dots would score 100%.</p>
-      <p class="note" data-in="guide">We stop one dot halfway and ask each model where it should end up. Guidance sets how far to go from its first answer towards its second: 0 stays at “told nothing”, 1 reaches the class, and 3 goes three times as far. Point anywhere in a model to ask about another spot.</p>
+      <p class="note" data-in="draw">Select an example, or drag in the panel to add data points. The two colours are two classes, A and B.</p>
+      <p class="note" data-in="teach">Five training examples are traced from the data point x (open circle) to the noisy point x<sub>t</sub> (filled circle). Each arrow is the displacement that removes all noise from the noisy point, computed from the target: <span class="eq">(1 − t)·(x − ε)</span> for flow matching and <span class="eq">−√(1 − ᾱ<sub>t</sub>)·ε</span> for diffusion.</p>
+      <p class="note" data-in="train"><b>Overlap</b> is 1 minus the total variation distance between the binned densities of the samples and the data.</p>
+      <p class="note" data-in="train"><b>Loss</b> is the mean squared error of the predictions. The dashed line is the irreducible error, the conditional variance of the target given the network input. The two losses have different targets and cannot be compared with each other.</p>
+      <p class="note" data-in="generate">Five samples are traced from the starting noise (open circle) to the current position (filled circle).</p>
+      <p class="note" data-in="speed"><b>Overlap</b> is 1 minus the total variation distance between the binned densities of the samples and the data. The chart shows overlap for each number of sampling steps.</p>
+      <p class="note" data-in="guide">The arrows start at one noisy point, halfway through sampling, and end at the data point predicted without a label, with the label, and with guidance. The guided prediction lies on the line through the other two predictions, at w times the distance between them. Move the pointer over a panel to choose another noisy point.</p>
     </div>
   </section>
 
@@ -98,12 +100,13 @@
 
   <p id="takeaway" aria-live="polite"></p>
 
-  <section id="speed" data-in="speed" aria-label="Quality at each number of steps">
+  <section id="speed" data-in="speed" aria-label="Overlap for each number of sampling steps">
+    <p class="cap">overlap between samples and data, by number of sampling steps</p>
     <canvas id="speedChart"></canvas>
     <div class="tip" id="speedTip" hidden></div>
   </section>
 
-  <div class="overlay" id="stale" hidden><span>Drawing changed since training</span><button id="staleBtn" class="outline">Retrain</button></div>
+  <div class="overlay" id="stale" hidden><span>The data changed after training</span><button id="staleBtn" class="outline">Train again</button></div>
 </main>
 </div>
 
@@ -112,11 +115,11 @@
   <div class="stage">
     <canvas class="under"></canvas>
     <canvas class="gl"></canvas>
-    <canvas class="over" aria-label="Dots generated by this model. Hover to compare the two models at a point."></canvas>
-    <div class="readout" hidden title="Share of dots ending on each drawing, and how closely their density matches it">
+    <canvas class="over" aria-label="Samples generated by the model. Move the pointer over the panel to show the predictions at a point."></canvas>
+    <div class="readout" hidden title="Percentage of samples within 0.06 of a data point of each class, and overlap with the data">
       <span class="readA" data-in="explore"><span class="dot a"></span><span class="onA"></span></span>
       <span class="readB" data-in="explore"><span class="dot b"></span><span class="onB"></span></span>
-      <span class="dim" data-in="explore">on shape</span>
+      <span class="dim" data-in="explore">of samples</span>
       <span class="match"></span>
     </div>
   </div>
@@ -127,9 +130,9 @@
       <span class="cap lossCap">loss –</span>
       <div class="tip" hidden></div>
     </div>
-    <div class="meter" data-in="explore" title="How much of the mix is drawing (solid) and noise (dashed)">
-      <canvas class="sched" aria-label="Drawing and noise in the mix"></canvas>
-      <span class="cap"><b>— drawing</b> ┄ noise</span>
+    <div class="meter" data-in="explore" title="Weight of the data (solid) and of the noise (dashed) in the noisy point during sampling">
+      <canvas class="sched" aria-label="Weights of data and noise"></canvas>
+      <span class="cap"><b>— data</b> ┄ noise</span>
     </div>
   </div>
   <div class="tiles" data-in="explore"></div>
@@ -137,29 +140,37 @@
 
 <dialog id="help">
   <div class="head"><h1>Details</h1><button id="helpClose" class="outline">Close</button></div>
-  <p>This panel is for readers who want the technical terms. Two small, identical networks learn to turn the same random dots into your drawing.</p>
+  <h2>Generative modelling</h2>
+  <p>A generative model is trained on samples from an unknown distribution <code>p(x)</code> and then draws new samples from <code>p(x)</code>. In image generation, a data point <code>x</code> is an image, represented by a vector with many thousands of entries, and the model is usually conditioned on a text prompt. In this demonstration, <code>x</code> has two coordinates and the model is conditioned on a class label, A or B. Flow matching and diffusion work the same way in both settings.</p>
+  <h2>The two methods</h2>
   <table>
     <tr><th></th><th>Flow matching</th><th>Diffusion (DDPM)</th></tr>
-    <tr><td>Sees in training</td><td><code>t·data + (1−t)·noise</code></td><td><code>√ᾱ·data + √(1−ᾱ)·noise</code></td></tr>
-    <tr><td>Predicts</td><td>the velocity, <code>data − noise</code></td><td>the noise</td></tr>
-    <tr><td>Draws by</td><td>following the velocity</td><td>removing the predicted noise, then adding a little fresh noise</td></tr>
+    <tr><td>Time</td><td><code>t</code> from 0 (noise) to 1 (data)</td><td><code>t</code> from 1,000 (noise) to 0 (data)</td></tr>
+    <tr><td>Noisy point</td><td><code>x<sub>t</sub> = t·x + (1 − t)·ε</code></td><td><code>x<sub>t</sub> = √ᾱ<sub>t</sub>·x + √(1 − ᾱ<sub>t</sub>)·ε</code></td></tr>
+    <tr><td>Target</td><td>the velocity <code>x − ε</code></td><td>the noise <code>ε</code></td></tr>
+    <tr><td>Optimal prediction</td><td><code>E[x − ε | x<sub>t</sub>]</code></td><td><code>E[ε | x<sub>t</sub>]</code>, proportional to the gradient of <code>log p(x<sub>t</sub>)</code></td></tr>
+    <tr><td>Inference</td><td>Euler steps for <code>dx/dt = v(x, t)</code></td><td>remove part of the predicted noise, then add a smaller amount of new Gaussian noise</td></tr>
   </table>
-  <p><b>DDIM</b> uses the same trained diffusion model but adds no fresh noise.</p>
-  <p>The Teach screen shows diffusion as a random walk that adds Gaussian noise at each timestep. In practice, training jumps straight to any timestep using the formula above, which gives the same distribution.</p>
-  <h2>Why diffusion needs more steps here</h2>
-  <p>Its schedule leaves more noise for the end. When 6 steps are allowed and one remains, diffusion's dots still carry about three times as much noise as flow matching's, so the last step has too much to fix. That is why DDIM also struggles, although its dots travel almost straight.</p>
-  <p>The two methods are close relatives, and this is a small 2D example, not a benchmark. A different noise schedule or a more advanced diffusion sampler would narrow the gap.</p>
-  <h2>Reading the numbers</h2>
-  <p><b>Match</b> compares how densely the dots and the drawing fill each part of the square. We say a model draws well during training once it reaches 80%. The exact step changes each time you train. In 25 test runs across the five examples, flow matching got there first every time, and diffusion typically needed about twice as many steps (from 1.3 to 3.3 times). <b>On shape</b> counts the dots that land on each colour.</p>
-  <p><b>Loss</b> is the mean squared error of a model's answers in training. Many combinations of drawing and noise put a dot in the same place, so no model can always tell which one it is looking at. We work out how much error that forces from the drawing itself, and mark it with the dashed line.</p>
-  <h2>Guidance, field and arrows</h2>
-  <p>In training we hide the class 10% of the time, so each model learns to answer both with and without it. Guidance <code>w</code> combines the two answers: <code>none + w·(class − none)</code>. This is classifier-free guidance.</p>
-  <p>At <code>w</code> = 0 a model samples from <code>p(x)</code>, and at <code>w</code> = 1 from <code>p(x | class)</code>. Beyond 1, it samples roughly from <code>p(x)·p(class | x)<sup>w</sup></code>, which favours spots that only the class you ask for would fill. The dots then cover less of the shape. In drawings this simple, a model told the class already puts nearly all its dots on it, so guidance has little to add. Image generators follow a prompt less reliably, and there the trade is often worth making. The small squares in Explore show <code>w</code> = 0, 1, 2 and 5.</p>
-  <p><b>Field</b> shows which way each model pushes a dot. Hover over either model to see its answer at that spot in both. The open ring marks where the model thinks that dot will end up.</p>
-  <h2>Setup</h2>
-  <p>Each network has 3 layers of 64 units, receives sines and cosines of position and time, and trains for 6,000 steps. We show the early steps slowly because they change the most. Diffusion uses a linear noise schedule over 1,000 timesteps. Both methods take their drawing steps at the same moments, closer together near the end.</p>
+  <p>In both methods, <code>ε ~ N(0, I)</code>. For diffusion, <code>ᾱ<sub>t</sub></code> is the fraction of the data variance that remains after <code>t</code> timesteps. <b>DDIM</b> is a second sampler for the trained diffusion network. DDIM adds no noise during inference.</p>
+  <p>The Objective chapter shows the diffusion noising process as a random walk over the timesteps. Training does not simulate the random walk, because the distribution of <code>x<sub>t</sub></code> given <code>x</code> has the closed form in the table.</p>
+  <h2>Why diffusion requires more sampling steps here</h2>
+  <p>The diffusion noise schedule leaves a high noise level until late in sampling. With 6 sampling steps, the noise level before the last step is about three times as high for diffusion as for flow matching, so the last diffusion step has a larger error. The same schedule limits DDIM, although DDIM paths are nearly straight.</p>
+  <p>The two methods are closely related, and a two-dimensional example is not a benchmark. A different noise schedule or a higher-order diffusion sampler would reduce the difference.</p>
+  <h2>Measurements</h2>
+  <p><b>Overlap</b> is the overlapping coefficient <code>Σ min(p, q)</code>, where <code>p</code> and <code>q</code> are the densities of the samples and of the data for one class, binned on a 30 × 30 grid. Overlap equals 1 minus the total variation distance between <code>p</code> and <code>q</code>.</p>
+  <p>The number of training steps needed to reach 80% overlap varies between runs. In 25 test runs across the five examples, flow matching reached 80% overlap first in every run, and diffusion typically required about twice as many training steps (range 1.3 to 3.3 times).</p>
+  <p><b>Samples on a class</b> are samples within 0.06 of a data point of the class.</p>
+  <p><b>Loss</b> is the mean squared error between the prediction and the target. Different pairs of <code>x</code> and <code>ε</code> give the same noisy point, so the target is not determined by the network input. The irreducible error (dashed line) is the average conditional variance of the target given the network input, computed from the data without a network.</p>
+  <h2>Conditioning and guidance</h2>
+  <p>During training, the class label is hidden for 10% of the examples, so one network learns both the conditional and the unconditional prediction. Classifier-free guidance combines the two predictions with a weight <code>w</code>: <code>unconditional + w·(conditional − unconditional)</code>.</p>
+  <p>With <code>w</code> = 0, the samples follow <code>p(x)</code>. With <code>w</code> = 1, the samples follow <code>p(x | class)</code>. With <code>w</code> &gt; 1, the samples approximately follow a density proportional to <code>p(x)·p(class | x)<sup>w</sup></code>, which gives more weight to regions where the class is certain and less weight to the rest of the class.</p>
+  <p>In these examples, nearly all samples already fall on the requested class at <code>w</code> = 1, so <code>w</code> &gt; 1 mainly reduces overlap. Image generators follow a prompt less reliably at <code>w</code> = 1, and a larger <code>w</code> is often worth the loss of diversity.</p>
+  <h2>Explore chapter</h2>
+  <p>The four small panels under each model show samples for <code>w</code> = 0, 1, 2 and 5. <b>Field</b> shows the direction in which the network prediction moves a point, on a grid of positions. Moving the pointer over a panel shows the predictions of both networks at the same position: without a label, with the label, and guided. The open ring marks the predicted data point.</p>
+  <h2>Implementation</h2>
+  <p>Each network has 3 hidden layers of 64 units. The inputs are the position, the time, sines and cosines of both, and the class label. Training uses the Adam optimizer for 6,000 steps, and samples use an exponential moving average of the weights. The early training steps are displayed more slowly than the later steps. Diffusion uses a linear noise schedule with 1,000 timesteps. Both methods use the same spacing of sampling steps, with shorter steps near the data.</p>
   <h2>Shortcuts</h2>
-  <p><kbd>←</kbd> <kbd>→</kbd> chapters · <kbd>1</kbd> <kbd>2</kbd> class · <kbd>E</kbd> erase the drawing · <kbd>[</kbd> <kbd>]</kbd> brush · <kbd>Ctrl/⌘ Z</kbd> undo · <kbd>Space</kbd> play · <kbd>F</kbd> field</p>
+  <p><kbd>←</kbd> <kbd>→</kbd> chapters · <kbd>1</kbd> <kbd>2</kbd> class · <kbd>E</kbd> delete all data points · <kbd>[</kbd> <kbd>]</kbd> brush · <kbd>Ctrl/⌘ Z</kbd> undo · <kbd>Space</kbd> play · <kbd>F</kbd> field</p>
 </dialog>
 
 <script type="module" src="/src/main.ts"></script>
