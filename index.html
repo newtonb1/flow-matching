@@ -119,7 +119,7 @@
   <div class="meters" data-in="train explore">
     <div class="meter" data-in="train explore">
       <canvas class="spark" aria-label="Training loss"></canvas>
-      <span class="cap lossCap">error –</span>
+      <span class="cap lossCap">loss –</span>
       <div class="tip" hidden></div>
     </div>
     <div class="meter" data-in="explore" title="How much of the mix is drawing (solid) and noise (dashed)">
@@ -140,13 +140,13 @@
     <tr><td>Draws by</td><td>following the velocity</td><td>removing the predicted noise, then adding a little fresh noise</td></tr>
   </table>
   <p><b>DDIM</b> uses the same trained diffusion model but adds no fresh noise.</p>
-  <p>The Teach screen shows diffusion's random walk, one knock after another. In practice, training jumps straight to any point of that walk using the formula above, which gives the same result.</p>
+  <p>The Teach screen shows diffusion as a random walk that adds Gaussian noise at each timestep. In practice, training jumps straight to any timestep using the formula above, which gives the same distribution.</p>
   <h2>Why diffusion needs more steps here</h2>
   <p>Its schedule leaves more noise for the end. When 6 steps are allowed and one remains, diffusion's dots still carry about three times as much noise as flow matching's, so the last step has too much to fix. That is why DDIM also struggles, although its dots travel almost straight.</p>
   <p>The two methods are close relatives, and this is a small 2D example, not a benchmark. A different noise schedule or a more advanced diffusion sampler would narrow the gap.</p>
   <h2>Reading the numbers</h2>
   <p><b>Match</b> compares how densely the dots and the drawing fill each part of the square. We say a model draws well during training once it reaches 80%. The exact step changes each time you train. In 25 test runs across the five examples, flow matching got there first every time, and diffusion typically needed about twice as many steps (from 1.3 to 3.3 times). <b>On shape</b> counts the dots that land on each colour.</p>
-  <p><b>Error</b> is the training loss. Many combinations of drawing and noise put a dot in the same place, so no model can always tell which one it is looking at. We work out how much error that forces from the drawing itself, and mark it with the dashed line.</p>
+  <p><b>Loss</b> is the mean squared error of a model's answers in training. Many combinations of drawing and noise put a dot in the same place, so no model can always tell which one it is looking at. We work out how much error that forces from the drawing itself, and mark it with the dashed line.</p>
   <h2>Guidance, field and arrows</h2>
   <p>In training we hide the colour 10% of the time. Guidance <code>w</code> then pushes a model from its colour-blind answer towards the colour you ask for: <code>none + w·(class − none)</code>. The small squares in Explore show <code>w</code> = 0, 1, 2 and 5.</p>
   <p><b>Field</b> shows which way each model pushes a dot. Hover over either model to see its answer at that spot in both. The open ring marks where the model thinks that dot will end up.</p>

@@ -2,7 +2,8 @@
 //
 // House style: balanced, leaning towards verbs. Say who does what ("the model adds noise") rather than
 // "noise is added" or "the addition of noise", but keep a noun where it names something the reader
-// has already seen. No term appears before the thing it names.
+// has already seen. No term appears before the thing it names, except from statistics: the readers know
+// it, so call Gaussian noise Gaussian noise.
 import { isStale, state, type Chapter } from './state';
 import { percent, type Pane } from './ui/pane';
 
@@ -70,7 +71,7 @@ export function caption(pane: Pane): string {
     case 'draw': return flow ? 'Flow matching is the newer method.' : 'Diffusion powers many of today’s image generators.';
     case 'teach': return flow
       ? 'Each dot slides straight to a random spot. The model learns to answer: <b>Which way is the drawing, and how far?</b>'
-      : 'Random knocks, called noise, scatter each dot. The model learns to answer: <b>What noise was added?</b>';
+      : 'Each timestep adds random Gaussian noise to every dot. The model learns to answer: <b>What noise was added?</b>';
     case 'train':
       if (!pane.step || isStale() && state.phase !== 'running') return 'This model has not seen the drawing yet.';
       if (pane.passedAt === null) return match ? `Still learning, with a match of ${match} so far.` : 'Still learning.';
@@ -94,7 +95,7 @@ export function caption(pane: Pane): string {
 export function takeaway(flow: Pane, diffusion: Pane, speed: string): string {
   switch (state.chapter) {
     case 'draw': return 'Watch for two things: which model learns sooner, and which one draws faster.';
-    case 'teach': return 'Flow matching learns to retrace straight lines. Diffusion learns to undo random knocks.';
+    case 'teach': return 'Flow matching learns to retrace straight lines. Diffusion learns to undo the random noise added at each timestep.';
     case 'train': {
       if (!finished()) return '';
       const a = flow.passedAt, b = diffusion.passedAt;

@@ -5,7 +5,7 @@ Draw a shape and watch two generative methods learn it side by side: **flow matc
 It is laid out as a short tour, one idea per screen:
 
 1. **Draw** something to learn.
-2. **Teach**: watch the drawing fall apart, along straight lines for flow matching and by random knocks for diffusion. Each model learns to undo its own version.
+2. **Teach**: watch the drawing fall apart, along straight lines for flow matching, and through random noise added at each timestep for diffusion. Each model learns to undo its own version.
 3. **Train** both at once and see which one learns to draw sooner.
 4. **Generate**: watch the dots head almost straight for the drawing, or stagger there.
 5. **Speed**: cut the number of steps and see which model can still draw.

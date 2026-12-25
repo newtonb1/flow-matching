@@ -39,6 +39,9 @@ function slice(): void {
   if (step < TOTAL_STEPS) timer = self.setTimeout(slice, step < allowed ? 0 : 50);
 }
 
+// A failure inside an async handler never reaches the page on its own; this passes it to worker.onerror.
+self.onunhandledrejection = e => reportError(e.reason);
+
 self.onmessage = async ({ data: message }: MessageEvent<ToWorker>) => {
   if (message.type === 'floor') {
     send({ type: 'floor', loss: lossFloor(message.method, message.data) });

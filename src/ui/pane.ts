@@ -26,7 +26,8 @@ const PREVIEW_MS = 120;                  // shortest time between previews while
 export const startingNoise = seededNormals(20240611, PARTICLES * 2);
 const noise = startingNoise;
 
-let knocks: Float32Array | undefined;
+/** The Gaussian noise that diffusion adds in a lesson, frame by frame. */
+let added: Float32Array | undefined;
 
 /** A few particles whose whole paths are drawn boldly: those starting nearest to points on a circle. */
 const TRACERS = Array.from({ length: 5 }, (_, k) => {
@@ -71,6 +72,8 @@ export class Pane {
   floor: number | null = null;
   step = 0;
   secondsLeft = 0;
+  /** Why training stopped, if it broke. */
+  private failure = '';
   /** Needs redrawing on the next frame. */
   dirty = true;
 
@@ -111,7 +114,7 @@ export class Pane {
     this.supported = this.particles.supported;
 
     this.worker.onmessage = ({ data }: MessageEvent<FromWorker>) => { if (data.type === 'progress') this.onProgress(data); };
-    this.worker.onerror = () => { this.find('.lossCap').textContent = 'training failed'; };
+    this.worker.onerror = e => { this.failure = e.message || 'the worker did not load'; this.drawLoss(); };
 
     this.thumbnails = THUMBNAILS.map(([guidance, label]) => {
       const button = document.createElement('button');
@@ -142,6 +145,7 @@ export class Pane {
     this.step = this.loss = this.secondsLeft = 0;
     this.floor = this.match = this.passedAt = this.travel = null;
     this.curve = [];
+    this.failure = '';
     this.weights = null;
     this.epoch++;
     this.thumbnailRound++;
@@ -173,8 +177,8 @@ export class Pane {
   /**
    * Shows training examples instead of samples: particles that start on the drawing and leave it
    * the way this method makes them. For flow matching, each slides straight to its random spot.
-   * For diffusion, each takes the random walk that defines the method: one small knock per timestep,
-   * gathered here into one per frame.
+   * For diffusion, each takes the random walk that defines the method: a little Gaussian noise per
+   * timestep, with the timesteps between two frames added up.
    */
   showLesson(): void {
     this.epoch++;
@@ -188,7 +192,7 @@ export class Pane {
           const start = points[j + k] ?? 0, at = i * 2 + k;
           this.goal[row + at] = f === FRAMES ? start
             : this.method === 'flow' ? flowTime(p) * start + (1 - flowTime(p)) * noise[at]
-            : Math.sqrt(keep) * this.goal[before + at] + Math.sqrt(1 - keep) * (knocks ??= seededNormals(5, FRAMES * PARTICLES * 2))[row + at];
+            : Math.sqrt(keep) * this.goal[before + at] + Math.sqrt(1 - keep) * (added ??= seededNormals(5, FRAMES * PARTICLES * 2))[row + at];
         }
       }
     }
@@ -354,7 +358,8 @@ export class Pane {
   /** The baseline spans the whole of training, so the length of the line doubles as progress. */
   private drawLoss(): void {
     const { ctx, W, H, dpr } = clear(this.find('canvas.spark')), tip = this.find('.tip');
-    this.find('.lossCap').textContent = this.step ? `error ${this.settledLoss.toFixed(2)}${this.floor === null ? '' : ` ┄ least possible ${this.floor.toFixed(2)}`}` : 'error –';
+    this.find('.lossCap').textContent = this.failure ? `training failed, try reloading the page (${this.failure})`
+      : this.step ? `loss ${this.settledLoss.toFixed(2)}${this.floor === null ? '' : ` ┄ least possible ${this.floor.toFixed(2)}`}` : 'loss –';
     ctx.fillStyle = `rgba(${BONE},0.16)`;
     ctx.fillRect(0, H - dpr, W, dpr);
     tip.hidden = true;
